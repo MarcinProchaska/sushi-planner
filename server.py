@@ -1753,6 +1753,80 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {'usuniete': ile})
             return
 
+        if path == '/api/listy':
+            # Wąska trasa, na wzór POST /api/shift: zmienia WYŁĄCZNIE pole `zrobione`
+            # jednej pozycji jednej listy. Istnieje dlatego, że kucharz ma odhaczać
+            # zakupy w sklepie, a nie ma — i mieć nie powinien — prawa zapisu całej
+            # bazy: jednym PUT-em nadpisałby cenniki, receptury i grafik.
+            u = self._user()
+            if not u:
+                self._json(401, {'error': 'Zaloguj się.'})
+                return
+            if u['role'] == 'viewer':
+                self._json(403, {'error': 'Twoje konto niczego nie zmienia.'})
+                return
+            b = self._body()
+            if not isinstance(b, dict):
+                self._json(400, {'error': 'Błędne dane.'})
+                return
+            id_listy = str(b.get('lista') or '')
+            id_poz = str(b.get('pozycja') or '')
+            if not id_listy or not id_poz:
+                self._json(400, {'error': 'Podaj listę i pozycję.'})
+                return
+            zrobione = bool(b.get('zrobione'))
+            with _lock:
+                stan = read_json(DATA_F(), None)
+                if not isinstance(stan, dict) or not isinstance(stan.get('data'), dict):
+                    self._json(409, {'error': 'Baza nie jest jeszcze gotowa.'})
+                    return
+                dane = stan['data']
+                listy = dane.get('listyZakupow')
+                lista = None
+                if isinstance(listy, list):
+                    for l in listy:
+                        if isinstance(l, dict) and l.get('id') == id_listy:
+                            lista = l
+                            break
+                if lista is None:
+                    self._json(404, {'error': 'Nie ma takiej listy.'})
+                    return
+                # Kto może tę listę ruszać: zarząd zawsze, reszta tylko wtedy, gdy
+                # lista jest jej przypisana albo z nią współdzielona. Osobę dochodzimy
+                # po adresie konta, bo tylko ten niesie sesja.
+                if u['role'] not in MANAGERS:
+                    moj = None
+                    for o in (dane.get('staff') or []):
+                        if isinstance(o, dict) and str(o.get('email') or '').lower() \
+                                == u['email'].lower():
+                            moj = o.get('id')
+                            break
+                    udo = lista.get('udostepniona') or []
+                    if not moj or (lista.get('osoba') != moj and moj not in udo):
+                        self._json(403, {'error': 'Ta lista nie jest dla Ciebie.'})
+                        return
+                if lista.get('zamknieta'):
+                    self._json(409, {'error': 'Lista jest zamknięta.'})
+                    return
+                poz = None
+                for x in (lista.get('pozycje') or []):
+                    if isinstance(x, dict) and x.get('id') == id_poz:
+                        poz = x
+                        break
+                if poz is None:
+                    self._json(404, {'error': 'Nie ma takiej pozycji.'})
+                    return
+                # I tyle. Ani nazwy, ani ceny, ani ilości — jedno pole.
+                poz['zrobione'] = zrobione
+                lista['zmieniona'] = time.strftime('%Y-%m-%dT%H:%M:%S')
+                stan['rev'] = int(stan.get('rev') or 0) + 1
+                stan['updatedAt'] = int(time.time())
+                stan['updatedBy'] = u['email']
+                write_json_atomic(DATA_F(), stan)
+            self._json(200, {'lista': id_listy, 'pozycja': id_poz,
+                             'zrobione': zrobione, 'rev': stan['rev']})
+            return
+
         if path == '/api/platnosci/ustawienia':
             u = self._user()
             if not u:
@@ -2034,6 +2108,24 @@ def bez_cen(data):
             for poz in lista
         ]
     out['history'] = []
+    # Pozycje list zakupów niosą WŁASNE ceny — przepisane z faktur, a nie wzięte
+    # ze składnika. Gdyby nie wyciąć także ich, kucharz zobaczyłby na liście
+    # dokładnie te liczby, które aplikacja chowa przed nim wszędzie indziej.
+    # Sama lista zostaje: to po nią idzie do sklepu.
+    listy = out.get('listyZakupow')
+    if isinstance(listy, list):
+        czyste = []
+        for l in listy:
+            if not isinstance(l, dict):
+                continue
+            kopia = dict(l)
+            kopia['pozycje'] = [
+                {k: v for k, v in poz.items() if k not in ('cena', 'vat')}
+                if isinstance(poz, dict) else poz
+                for poz in (l.get('pozycje') or [])
+            ]
+            czyste.append(kopia)
+        out['listyZakupow'] = czyste
     ust = dict(out.get('settings') or {})
     for k in ('targetFc', 'alertFc', 'vats'):
         ust.pop(k, None)
