@@ -2455,6 +2455,7 @@ function vPulpit(){
     </a>`;
   };
 
+  after('dHome', dopasujKafelekZakupow);
   return `<div class="topbar"><h1>Pulpit</h1>
     <span class="sub">${esc(dataDluga(DAY))}</span></div>
   ${dayBar()}
@@ -2463,6 +2464,7 @@ function vPulpit(){
       ? ' <a href="#" data-go="load">Ustaw plan tygodnia</a>' : ''}</div>`}
   <div class="pulpit">
     ${miniGrafik()}
+    ${kartaZakupowPulpitu()}
     ${kartaSprzedazyPulpitu()}
     ${kartaPlatnosciPulpitu()}
     ${kafle.map(k=>`<a class="card kafel-licznik" href="#" data-go="${k.v}" title="${esc(k.o)}">
@@ -2881,6 +2883,546 @@ function kartaSprzedazyPulpitu(){
     </div>
   </a>`;
 }
+
+/* ============================================================================
+   LISTY ZAKUPÓW
+
+   Lista odpowiada na jedno pytanie: CO KUPIĆ. Nie jest rejestrem zakupów ani
+   drugim food costem — kupione pozycje nie wchodzą ani do historii cen, ani do
+   rachunku kosztów. Ruch idzie w jedną stronę: z faktur na listę.
+
+   Dlatego ceny biorą się tu z OSTATNIEJ faktury, a nie ze średniej ważonej,
+   którą liczy ekran Zakupów. To nie są dwa rachunki tej samej rzeczy: food cost
+   odpowiada „ile kosztuje składnik w recepturze", a lista — „ile zapłacę przy
+   kasie". Dwa różne pytania mają prawo dać dwie różne liczby.
+   ========================================================================== */
+
+/** Kto w ogóle widzi zakupy. Pracownik widzi — to on chodzi po sklepie; podgląd nie,
+    bo on niczego nie robi. Bez serwera (plik z dysku) nie ma kont, więc widzą wszyscy. */
+function maListy(){
+  return !SRV.on || (!!SRV.user && SRV.user.role !== 'viewer');
+}
+
+/** Listy, które widzi zalogowana osoba. Zarząd widzi wszystkie — inaczej właściciel
+    nie wiedziałby, co się dzieje u niego w lokalu. Reszta widzi te, które są jej
+    przypisane albo z nią współdzielone.
+
+    To porządkowanie, nie tajemnica: baza i tak jedzie przez /api/data na każde
+    urządzenie. Okno ustawień mówi o tym wprost, żeby nikt nie wpisał tu niczego,
+    co miałoby być ukryte. */
+function listyWidoczne(){
+  const L = DB.listyZakupow || [];
+  if(!SRV.on || canEdit()) return L;
+  const ja = mojaOsoba();
+  if(!ja) return [];
+  return L.filter(l => l.osoba === ja.id || (l.udostepniona || []).indexOf(ja.id) >= 0);
+}
+
+/** Otwarte listy w kolejności, w jakiej mają stanąć: moja pierwsza, dalej wg ostatniej
+    zmiany. Kolejność jest tu jedynym wyróżnieniem — karty do czytania nie mają
+    pogrubień, a kafelek Pulpitu jest kartą do czytania. */
+function listyOtwarte(){
+  const ja = mojaOsoba();
+  return listyWidoczne().filter(l => !l.zamknieta).sort((a, b) => {
+    const ma = ja && a.osoba === ja.id, mb = ja && b.osoba === ja.id;
+    if(ma !== mb) return ma ? -1 : 1;
+    return String(b.zmieniona || b.utworzona || '').localeCompare(
+           String(a.zmieniona || a.utworzona || ''));
+  });
+}
+
+function listaPoId(id){ return (DB.listyZakupow || []).find(l => l.id === id) || null; }
+
+/** Ile ta lista jest warta. Trzy liczby, bo trzy różne stany pozycji:
+
+    `brutto`  — suma tego, co da się policzyć;
+    `bezVat`  — ile pozycji weszło do niej po NETTO, bo nie znamy ich stawki;
+    `bezCeny` — ile w ogóle nie ma ceny i zostało poza sumą.
+
+    Suma, która milczy o tych dwóch ostatnich, kłamie w trzecim miejscu po przecinku
+    i nikt nie umie potem wytłumaczyć różnicy. */
+function wartoscListy(l){
+  let brutto = 0, bezVat = 0, bezCeny = 0;
+  (l.pozycje || []).forEach(p => {
+    const ile = Number(p.ilosc) || 0, cena = Number(p.cena);
+    if(!isFinite(cena) || !cena){ bezCeny++; return; }
+    const vat = Number(p.vat);
+    if(isFinite(vat) && vat > 0) brutto += ile * cena * (1 + vat / 100);
+    else { brutto += ile * cena; bezVat++; }
+  });
+  return {brutto: Math.round(brutto * 100) / 100, bezVat: bezVat, bezCeny: bezCeny};
+}
+
+/** Pozycje fakturowe tego dostawcy dopasowane do tego składnika.
+
+    Czytamy istniejące dopasowania od drugiej strony: `DB.zakupy.dopasowania` wiąże
+    nazwę fakturową ze składnikiem i przelicznikiem opakowania, więc mając składnik
+    i NIP wiemy, pod jakimi nazwami ten dostawca nam go sprzedaje. */
+function pozycjeDostawcy(ingId, nip){
+  if(!ingId || !nip || !ZAK) return [];
+  return zakGrupy().filter(g => g.dop && g.dop.ing === ingId && g.nipy[nip] !== undefined);
+}
+
+/** Nazwy dostawców, u których cokolwiek kupowaliśmy — do wyboru przy liście. */
+function dostawcyDoListy(){
+  const d = DB.zakupy.dostawcy || {};
+  return Object.keys(d).map(nip => ({v: nip, l: d[nip].nazwa || nip}))
+    .sort((a, b) => a.l.localeCompare(b.l, 'pl'));
+}
+
+function nazwaDostawcy(nip){
+  if(!nip) return '';
+  return (DB.zakupy.dostawcy[nip] || {}).nazwa || nip;
+}
+
+function nazwaOsoby(id){
+  const o = (DB.staff || []).find(x => x.id === id);
+  return o ? (o.name || o.email || '—') : '';
+}
+
+/* ---------------------------------------------------------------------------
+   KAFELEK NA PULPICIE
+   -------------------------------------------------------------------------- */
+
+/** Kafelek niesie same listy: nazwa i liczba pozycji. Pieniędzy tu nie ma — są
+    na ekranie. Dzięki temu kafelek wygląda tak samo dla właściciela i dla kucharza
+    i nie trzeba go nikomu przycinać. */
+function kartaZakupowPulpitu(){
+  if(!maListy()) return '';
+  const listy = listyOtwarte();
+  const naglowek = `<div class="row" style="justify-content:space-between;align-items:flex-start">
+      <div><b style="font-size:15px">Zakupy</b>
+        <div class="hint" style="margin:2px 0 0">listy do zrobienia</div></div>
+      <span class="ic-big">${ikona('koszyk', 22)}</span>
+    </div>`;
+  if(!listy.length) return `<a class="card" id="pulZakupy" href="#" data-go="dListy"
+      title="listy zakupów">${naglowek}
+    <div class="lzk"><div class="lzk-pusto">Nie ma żadnej otwartej listy.</div></div></a>`;
+  return `<a class="card" id="pulZakupy" href="#" data-go="dListy" title="listy zakupów">
+    ${naglowek}
+    <div class="lzk">${listy.map(l => `<div class="lzk-w">
+      <span class="lzk-n">${esc(l.nazwa || 'Bez nazwy')}</span>
+      <span class="lzk-i num">${grupuj((l.pozycje || []).length)}</span></div>`).join('')}</div>
+  </a>`;
+}
+
+/** „Tyle list, ile się zmieści" liczymy POMIAREM, a nie progiem w CSS.
+
+    Dwie pułapki, obie kosztowały po jednym podejściu:
+
+    1. Kafelek bez sufitu ROŚNIE i ciągnie za sobą cały rząd siatki — dwanaście list
+       zrobiło z miniatury grafiku pasek na pół ekranu. Obie karty rosły zgodnie,
+       więc pomiar „są równej wysokości" niczego nie wykrywał.
+    2. Sufitu nie wolno liczyć z wysokości KARTY sąsiada: komórki siatki rozciągają
+       się do najwyższej w rzędzie, więc karta grafiku ma zawsze dokładnie tyle, co my.
+       Rachunek wychodził kołowy i przycinał wszystko do zera.
+
+    Mierzymy więc TREŚĆ sąsiada — samą miniaturę kalendarza. To zresztą uczciwiej
+    opisuje regułę: tyle wierszy, ile mieści się obok kalendarza. */
+function dopasujKafelekZakupow(){
+  const box = document.querySelector('#pulZakupy .lzk');
+  if(!box) return;
+  box.querySelectorAll('.lzk-wiecej').forEach(e => e.remove());
+  const wiersze = [...box.querySelectorAll('.lzk-w')];
+  wiersze.forEach(w => w.style.display = '');
+  if(!wiersze.length) return;
+
+  const kal = document.querySelector('.karta-graf .minimc');
+  // Bez grafiku obok (konto bez dostępu do grafiku) nie ma od czego mierzyć —
+  // zostaje rozsądny sufit, a nie kafelek na dwadzieścia wierszy.
+  box.style.maxHeight = Math.round(kal ? kal.getBoundingClientRect().height
+                                       : 6 * 23) + 'px';
+
+  const miesci = () => box.scrollHeight <= box.clientHeight + 0.5;
+  if(miesci()) return;                  // wszystko widać — nie ma czego zapowiadać
+  // Przycięcie bez słowa kłamałoby o liczbie list, więc ostatni wiersz mówi, ile ich
+  // jeszcze jest. Zapowiedź też musi się zmieścić, stąd pętla, a nie jedno odjęcie.
+  const mapa = document.createElement('div');
+  mapa.className = 'lzk-wiecej';
+  box.appendChild(mapa);
+  for(let i = wiersze.length - 1; i >= 0; i--){
+    mapa.textContent = '+ ' + (wiersze.length - i) + ' więcej';
+    wiersze[i].style.display = 'none';
+    if(miesci()) return;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   EKRAN
+   -------------------------------------------------------------------------- */
+
+function vListy(){
+  if(!maListy()){ VIEW = 'dHome'; return vDash(); }
+  // Pozycje fakturowe są potrzebne dopiero wtedy, gdy któraś lista ma dostawcę.
+  if(SRV.on && !ZAK && (DB.listyZakupow || []).some(l => l.nip)){
+    after('dListy', async ()=>{ await wczytajZakupy(); render(); });
+  }
+  after('dListy', podepnijListy);
+
+  const listy = listyWidoczne().slice().sort((a, b) => {
+    if(!!a.zamknieta !== !!b.zamknieta) return a.zamknieta ? 1 : -1;
+    return String(b.zmieniona || b.utworzona || '').localeCompare(
+           String(a.zmieniona || a.utworzona || ''));
+  });
+  const otwarta = listaPoId(LISTA_OTW) || listyOtwarte()[0] || listy[0] || null;
+
+  const wiersz = l => {
+    const w = wartoscListy(l);
+    const zrobione = (l.pozycje || []).filter(p => p.zrobione).length;
+    const opis = [l.nip ? esc(nazwaDostawcy(l.nip)) : 'bez dostawcy',
+                  l.osoba ? 'robi ' + esc(nazwaOsoby(l.osoba)) : 'nieprzypisana',
+                  l.zamknieta ? 'zamknięta' : null].filter(Boolean).join(' · ');
+    return `<button class="lz${l.zamknieta ? ' zamkn' : ''}${
+        otwarta && l.id === otwarta.id ? ' wybr' : ''}" data-lista="${esc(l.id)}">
+      <span class="lz-gl"><span class="lz-nazwa">${esc(l.nazwa || 'Bez nazwy')}</span>
+        <span class="lz-pod">${opis}</span></span>
+      <span class="lz-licz">${bezCen() ? '' :
+          `<span class="num">${w.brutto ? zlPul(w.brutto) : '—'}</span>`}
+        <span class="hint">${zrobione} z ${(l.pozycje || []).length} kupione</span></span>
+    </button>`;
+  };
+
+  return `<div class="topbar"><h1>Zakupy</h1>
+    <span class="sub">listy do zrobienia</span></div>
+  <div class="card">
+    <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:4px">
+      <h2 style="margin:0">Listy</h2>
+      ${canEdit() ? '<button class="btn pri" id="lzNowa">Nowa lista</button>' : ''}
+    </div>
+    ${listy.length ? listy.map(wiersz).join('')
+      : '<div class="empty">Nie ma jeszcze żadnej listy.</div>'}
+  </div>
+  ${otwarta ? kartaListy(otwarta) : ''}`;
+}
+
+/** Otwarta lista: podsumowanie i pozycje do odhaczania. */
+function kartaListy(l){
+  const w = wartoscListy(l);
+  const poz = l.pozycje || [];
+  const doKupienia = poz.filter(p => !p.zrobione).length;
+  const ileCzego = (n, s) => grupuj(n) + ' '
+    + mnoga(n, 'pozycja', 'pozycje', 'pozycji') + ' ' + s;
+  const uwagi = [w.bezVat ? ileCzego(w.bezVat, 'po netto') : null,
+                 w.bezCeny ? ileCzego(w.bezCeny, 'bez ceny') : null]
+    .filter(Boolean).join(', ');
+  return `<div class="card" style="margin-top:12px" id="lzKarta" data-lista="${esc(l.id)}">
+    <div class="row" style="justify-content:space-between;align-items:flex-start;margin-bottom:2px">
+      <div><h2 style="margin:0">${esc(l.nazwa || 'Bez nazwy')}</h2>
+        <div class="hint" style="margin:2px 0 0">${
+          l.nip ? esc(nazwaDostawcy(l.nip)) : 'bez dostawcy'}${
+          l.osoba ? ' · robi ' + esc(nazwaOsoby(l.osoba)) : ''}</div></div>
+      ${canEdit() ? '<button class="btn" id="lzUstaw">Ustawienia listy</button>' : ''}
+    </div>
+
+    <div class="tiles" style="margin:12px 0">
+      <div class="tile"><div class="lab">Do kupienia</div>
+        <div class="val num">${grupuj(doKupienia)}</div>
+        <div class="sub2">z ${grupuj(poz.length)} ${
+          mnoga(poz.length, 'pozycji', 'pozycji', 'pozycji')}</div></div>
+      ${bezCen() ? '' : `<div class="tile"><div class="lab">Wartość brutto</div>
+        <div class="val num">${w.brutto ? zlPul(w.brutto) : '—'}</div>
+        <div class="sub2">${uwagi ? 'w tym ' + esc(uwagi) : 'wszystko policzone'}</div></div>`}
+    </div>
+
+    ${poz.length ? poz.map(p => `<div class="poz${p.zrobione ? ' kupione' : ''}">
+      <input type="checkbox" data-poz="${esc(p.id)}" ${p.zrobione ? 'checked' : ''}
+        aria-label="kupione">
+      ${canEdit() ? `<button class="poz-gl" data-edyt="${esc(p.id)}"
+          title="popraw ilość, jednostkę albo cenę">
+        <span class="poz-nazwa">${esc(p.nazwa || '—')}</span>
+        <span class="poz-pod">${opisPozycji(p)}</span></button>`
+      : `<div class="poz-gl"><div class="poz-nazwa">${esc(p.nazwa || '—')}</div>
+        <div class="poz-pod">${opisPozycji(p)}</div></div>`}
+      ${bezCen() ? '' : `<div class="poz-kw${p.cena ? '' : ' mut'}">${
+        p.cena ? zlPul(kwotaPozycji(p)) : '—'}</div>`}
+    </div>`).join('') : '<div class="empty">Lista jest pusta.</div>'}
+
+    ${l.zamknieta ? '' : `<div style="margin-top:14px">
+      <label class="f">Dopisz pozycję</label>
+      ${combo('lzNowaPoz', 'Zacznij pisać nazwę…')}
+    </div>`}
+  </div>`;
+}
+
+function kwotaPozycji(p){
+  const ile = Number(p.ilosc) || 0, cena = Number(p.cena) || 0, vat = Number(p.vat);
+  const b = isFinite(vat) && vat > 0 ? ile * cena * (1 + vat / 100) : ile * cena;
+  return Math.round(b * 100) / 100;
+}
+
+/** Druga linia pozycji: skąd się wzięła nazwa, ile tego jest i po ile.
+    Pozycja wpisana z palca mówi wprost, że nie ma stawki — inaczej suma brutto
+    udawałaby, że policzyła coś, czego nie zna. */
+function opisPozycji(p){
+  const czesci = [];
+  if(p.ing){
+    const ing = DB.ingredients.find(i => i.id === p.ing);
+    if(ing) czesci.push(esc(ing.name));
+  }
+  if(p.ilosc) czesci.push(grupuj(num(p.ilosc, 2).replace(',00', '')) + ' × '
+    + esc(p.jm || 'szt.'));
+  if(bezCen()) return czesci.join(' · ') || '<span class="mut">—</span>';
+  if(p.cena) czesci.push(zlPul(p.cena) + '/' + esc(p.jm || 'szt.'));
+  if(p.data) czesci.push('faktura ' + esc(dataKrotko(p.data)));
+  if(p.cena && !(Number(p.vat) > 0))
+    czesci.push('<span class="mut">bez stawki VAT — po netto</span>');
+  if(!p.cena) czesci.push('<span class="mut">wpisane ręcznie — bez ceny</span>');
+  return czesci.join(' · ');
+}
+
+/* ---------------------------------------------------------------------------
+   OBSŁUGA
+   -------------------------------------------------------------------------- */
+
+let LISTA_OTW = null;
+
+function podepnijListy(){
+  document.querySelectorAll('[data-lista]').forEach(b => b.addEventListener('click', () => {
+    if(b.tagName !== 'BUTTON') return;
+    LISTA_OTW = b.dataset.lista; render();
+  }));
+  const nowa = document.getElementById('lzNowa');
+  if(nowa) nowa.addEventListener('click', () => {
+    const l = {id: uid('lz'), nazwa: 'Nowa lista', nip: '', osoba: '',
+               udostepniona: [], pozycje: [], zamknieta: false,
+               utworzona: new Date().toISOString()};
+    DB.listyZakupow.push(l); LISTA_OTW = l.id; save(); render();
+    oknoUstawienListy(l.id);
+  });
+  const ust = document.getElementById('lzUstaw');
+  if(ust) ust.addEventListener('click', () => oknoUstawienListy(LISTA_OTW
+    || (document.getElementById('lzKarta') || {dataset: {}}).dataset.lista));
+
+  const karta = document.getElementById('lzKarta');
+  if(!karta) return;
+  const idL = karta.dataset.lista;
+
+  karta.querySelectorAll('input[data-poz]').forEach(c =>
+    c.addEventListener('change', () => odhaczPozycje(idL, c.dataset.poz, c.checked)));
+  karta.querySelectorAll('[data-edyt]').forEach(b =>
+    b.addEventListener('click', () => oknoPozycji(idL, b.dataset.edyt)));
+
+  const l = listaPoId(idL);
+  if(l && !l.zamknieta && document.getElementById('lzNowaPoz_q')){
+    // Składniki z bazy plus wpis własny: nie wszystko, co się kupuje, jest składnikiem.
+    // Bez `{wolny:true}` lista byłaby ZAMKNIĘTA i „worki na śmieci" nie miałyby jak wejść.
+    fillCombo('lzNowaPoz', DB.ingredients.map(i => ({v: i.id, l: i.name})), '',
+      (v, txt) => dodajPozycje(idL, v, txt), {wolny: true, puste: true});
+  }
+}
+
+/** Odhaczenie kupionej pozycji.
+
+    Kucharz nie ma prawa zapisu całej bazy i mieć go nie powinien — jednym PUT-em
+    nadpisałby cenniki, receptury i grafik. Idzie więc wąską trasą, która zmienia
+    WYŁĄCZNIE to jedno pole, tak samo jak POST /api/shift zmienia tylko własny
+    wpis w grafiku. Zarząd zapisuje bazę normalnie. */
+async function odhaczPozycje(idL, idP, stan){
+  const l = listaPoId(idL);
+  const p = l && (l.pozycje || []).find(x => x.id === idP);
+  if(!p) return;
+  if(SRV.on && !canEdit()){
+    try{
+      const r = await fetch('/api/listy', {method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({lista: idL, pozycja: idP, zrobione: !!stan})});
+      if(!r.ok){
+        const j = await r.json().catch(() => ({}));
+        alert(j.error || 'Nie udało się zapisać.');
+        render(); return;
+      }
+    }catch(e){ alert('Brak połączenia z serwerem.'); render(); return; }
+  }
+  p.zrobione = !!stan;
+  l.zmieniona = new Date().toISOString();
+  if(!SRV.on || canEdit()) save();
+  render();
+}
+
+/** Dopisanie pozycji. Trzy drogi, zależnie od tego, co wiemy:
+
+    składnik + dostawca  → nazwa, opakowanie i cena z jego faktur (przy kilku: wybór);
+    składnik bez dostawcy → nazwa i cena z bazy, netto, bez stawki;
+    tekst własny          → sama nazwa; suma powie, że ta pozycja nie ma ceny. */
+function dodajPozycje(idL, ingId, tekst){
+  const l = listaPoId(idL);
+  if(!l) return;
+  const dopisz = poz => {
+    poz.id = uid('lp');
+    poz.zrobione = false;
+    l.pozycje.push(poz);
+    l.zmieniona = new Date().toISOString();
+    save(); render();
+  };
+  const ing = ingId ? DB.ingredients.find(i => i.id === ingId) : null;
+  if(!ing){
+    const nazwa = String(tekst || '').trim();
+    if(!nazwa) return;
+    dopisz({nazwa: nazwa, ilosc: 1, jm: '', cena: null, vat: null});
+    return;
+  }
+  const grupy = l.nip ? pozycjeDostawcy(ing.id, l.nip) : [];
+  if(grupy.length > 1){ oknoWyboruPozycji(idL, ing, grupy); return; }
+  if(grupy.length === 1){ dopisz(zGrupy(ing, grupy[0])); return; }
+  // Bez dostawcy (albo bez jego faktur na ten składnik) zostaje cena z bazy —
+  // netto, bo ceny zakupu w tej aplikacji zawsze są netto.
+  const cena = ing.packQty ? ing.packPrice / ing.packQty : null;
+  dopisz({nazwa: ing.name, ing: ing.id, ilosc: 1, jm: ing.unit || '',
+          cena: cena, vat: null});
+}
+
+/** Pozycja listy zbudowana z pozycji fakturowej: nazwa i jednostka z faktury,
+    bo to ich szuka się na półce, a cena i stawka z OSTATNIEJ faktury. */
+function zGrupy(ing, g){
+  const w = g.ostatnia || {};
+  return {nazwa: g.opis || ing.name, ing: ing.id, klucz: g.klucz,
+          ilosc: 1, jm: g.jm || ing.unit || '',
+          cena: Number(w.cena) || null,
+          vat: isFinite(Number(w.vat)) ? Number(w.vat) : null,
+          data: w.data || ''};
+}
+
+/** Kilka nazw fakturowych na jeden składnik — wybiera człowiek, bo tylko on wie,
+    o którą postać towaru chodzi. Data stoi przy każdej, bo cena jest tyle warta,
+    ile ta data. */
+function oknoWyboruPozycji(idL, ing, grupy){
+  const wiersze = grupy.map((g, i) => {
+    const w = g.ostatnia || {};
+    const przel = g.dop && g.dop.przelicz ? g.dop.przelicz : 1;
+    return `<button class="wyb" data-g="${i}">
+      <span class="wyb-gl"><span class="wyb-nazwa">${esc(g.opis || '')}</span>
+        <span class="wyb-pod">${esc(g.jm || 'szt.')} · 1 ${esc(g.jm || 'szt.')} =
+          ${esc(num(przel, 3).replace(/,?0+$/, ''))} ${esc(ing.unit || '')} składnika ·
+          faktura ${esc(w.data ? dataKrotko(w.data) : '—')}</span></span>
+      <span class="wyb-kw">${w.cena ? zlPul(w.cena) + '/' + esc(g.jm || 'szt.') : '—'}
+        <span class="hint">netto</span></span>
+    </button>`;
+  }).join('');
+  openDlg(esc(ing.name) + ' — która pozycja?',
+    `<div class="hint" style="margin-bottom:10px">U dostawcy
+       <b>${esc(nazwaDostawcy(listaPoId(idL).nip))}</b> ten składnik kupowaliście pod
+       ${mnoga(grupy.length, 'jedną nazwą', 'kilkoma nazwami', 'kilkoma nazwami')}.
+       Wybierz tę, o którą chodzi — nazwa, opakowanie i cena wejdą na listę.</div>
+     <div class="wyblista">${wiersze}</div>
+     <div class="hint" style="margin-top:10px">Data mówi, z kiedy jest cena. Przy pozycji
+       sprzed pół roku liczba na liście będzie tyle warta, ile ta data.</div>`,
+    [{label: 'Anuluj'}], () => {
+      document.querySelectorAll('#dlgBody .wyb').forEach(b => b.addEventListener('click', () => {
+        const l = listaPoId(idL);
+        const poz = zGrupy(ing, grupy[+b.dataset.g]);
+        poz.id = uid('lp'); poz.zrobione = false;
+        l.pozycje.push(poz); l.zmieniona = new Date().toISOString();
+        DLG.close(); save(); render();
+      }));
+    });
+}
+
+/** Pozycja do poprawienia: ilość, jednostka, cena. Osobne okno, bo w wierszu
+    listy nie ma na to miejsca, a na telefonie trafianie palcem w pole szerokie
+    na 40 px to loteria — ten sam wniosek, co przy wolnym miejscu w grafiku. */
+function oknoPozycji(idL, idP){
+  const l = listaPoId(idL);
+  const p = l && (l.pozycje || []).find(x => x.id === idP);
+  if(!p || !canEdit()) return;
+  openDlg('Pozycja', `
+    <label class="f">Nazwa</label>
+    <input id="lpNazwa" type="text" value="${esc(p.nazwa || '')}">
+    <div class="grid" style="grid-template-columns:1fr 1fr;margin-top:10px">
+      <div><label class="f">Ilość</label>
+        <input id="lpIlosc" type="number" step="any" value="${esc(String(p.ilosc ?? 1))}"></div>
+      <div><label class="f">Jednostka</label>
+        <input id="lpJm" type="text" value="${esc(p.jm || '')}"></div>
+    </div>
+    ${bezCen() ? '' : `<div class="grid" style="grid-template-columns:1fr 1fr;margin-top:10px">
+      <div><label class="f">Cena netto za jednostkę</label>
+        <input id="lpCena" type="number" step="any" value="${
+          p.cena != null ? esc(String(p.cena)) : ''}"></div>
+      <div><label class="f">VAT %</label>
+        <input id="lpVat" type="number" step="any" value="${
+          p.vat != null ? esc(String(p.vat)) : ''}"></div>
+    </div>
+    <div class="small mut" style="margin-top:8px">Pusty VAT znaczy „nie wiem" —
+      pozycja wejdzie wtedy do sumy po netto, a suma to przyzna.</div>`}`,
+    [{label: 'Usuń', fn: () => {
+        l.pozycje = l.pozycje.filter(x => x.id !== idP);
+        l.zmieniona = new Date().toISOString(); save(); render();
+      }},
+     {label: 'Zapisz', cls: 'pri', fn: () => {
+        p.nazwa = val('lpNazwa') || p.nazwa;
+        p.ilosc = parseFloat(val('lpIlosc'));
+        if(!isFinite(p.ilosc) || p.ilosc < 0) p.ilosc = 1;
+        p.jm = val('lpJm');
+        if(!bezCen()){
+          const c = parseFloat(val('lpCena'));
+          p.cena = isFinite(c) && c > 0 ? c : null;
+          const v = parseFloat(val('lpVat'));
+          p.vat = isFinite(v) && v > 0 ? v : null;
+        }
+        l.zmieniona = new Date().toISOString(); save(); render();
+      }},
+     {label: 'Anuluj'}]);
+}
+
+/** Ustawienia listy: nazwa, dostawca, kto robi, kto widzi. */
+function oknoUstawienListy(idL){
+  const l = listaPoId(idL);
+  if(!l || !canEdit()) return;
+  const osoby = (DB.staff || []).filter(o => !o.archived);
+  openDlg('Ustawienia listy', `
+    <label class="f">Nazwa</label>
+    <input id="luNazwa" type="text" value="${esc(l.nazwa || '')}">
+
+    <label class="f" style="margin-top:10px">Dostawca</label>
+    ${combo('luNip', 'Bez dostawcy')}
+    <div class="small mut" style="margin-top:6px">Po wskazaniu dostawcy pozycje
+      dopisywane do listy biorą jego nazwy towarów, opakowania i ceny z faktur.
+      Bez dostawcy lista działa jak kartka — sama nazwa i ilość.</div>
+
+    <label class="f" style="margin-top:12px">Kto robi zakupy</label>
+    ${combo('luOsoba', 'Nieprzypisana')}
+
+    <label class="f" style="margin-top:12px">Kto widzi listę</label>
+    <div class="osoby">${osoby.map(o => `<label class="osoba-chk${
+        (l.udostepniona || []).indexOf(o.id) >= 0 ? ' wyb-on' : ''}">
+      <input type="checkbox" data-udo="${esc(o.id)}" ${
+        (l.udostepniona || []).indexOf(o.id) >= 0 ? 'checked' : ''}>${
+        esc(o.name || o.email || '—')}</label>`).join('')
+      || '<div class="hint">Nie ma jeszcze żadnych osób.</div>'}</div>
+    <div class="alert warn" style="margin-top:10px"><div class="ic">!</div><div class="txt">
+      Współdzielenie porządkuje, a nie ukrywa. Osoba spoza listy nie zobaczy jej
+      w aplikacji, ale dane i tak są na jej urządzeniu — nie wpisuj tu niczego,
+      co ma być tajemnicą.</div></div>`,
+    [{label: l.zamknieta ? 'Otwórz z powrotem' : 'Zamknij listę', fn: () => {
+        l.zamknieta = !l.zamknieta; l.zmieniona = new Date().toISOString();
+        save(); render();
+      }},
+     {label: 'Usuń listę', fn: () => {
+        if(!confirm('Usunąć listę „' + (l.nazwa || 'Bez nazwy') + '" razem z pozycjami?'))
+          return false;
+        DB.listyZakupow = DB.listyZakupow.filter(x => x.id !== l.id);
+        if(LISTA_OTW === l.id) LISTA_OTW = null;
+        save(); render();
+      }},
+     {label: 'Zapisz', cls: 'pri', fn: () => {
+        l.nazwa = val('luNazwa') || 'Bez nazwy';
+        l.nip = val('luNip');
+        l.osoba = val('luOsoba');
+        l.udostepniona = [...document.querySelectorAll('#dlgBody [data-udo]')]
+          .filter(c => c.checked).map(c => c.dataset.udo);
+        l.zmieniona = new Date().toISOString();
+        save(); render();
+      }},
+     {label: 'Anuluj'}],
+    () => {
+      fillCombo('luNip', dostawcyDoListy(), l.nip || '', null, {puste: true});
+      fillCombo('luOsoba', osoby.map(o => ({v: o.id, l: o.name || o.email || '—'})),
+                l.osoba || '', null, {puste: true});
+      document.querySelectorAll('#dlgBody [data-udo]').forEach(c =>
+        c.addEventListener('change', () =>
+          c.closest('.osoba-chk').classList.toggle('wyb-on', c.checked)));
+    });
+}
+
 
 /** Ekran „Sprzedaż" w sekcji Pulpit: ten sam dzień z paska, co reszta Pulpitu,
     i rozbicie utargu na automaty.
