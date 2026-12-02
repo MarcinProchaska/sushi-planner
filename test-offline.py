@@ -1484,8 +1484,8 @@ with sync_playwright() as p:
 
     # --- pulpit główny ---
     pg.click('.nav[data-v="dHome"]'); odswiez(pg)
-    check('Pulpit: siedem kafelków — sześć ekranów dnia i Grafik',
-          pg.locator('.pulpit > a.card').count() == 7)
+    check('Pulpit: osiem kafelków — sześć ekranów dnia, Grafik i Zakupy',
+          pg.locator('.pulpit > a.card').count() == 8)
     check('Pulpit: pokazuje datę', pg.evaluate("() => DAY") in pg.content())
     # Pierwsze pytanie dnia brzmi „kiedy mam zmianę", a odpowiedź wymagała wejścia
     # w kalendarz. Miniatura odpowiada od razu, na Pulpicie.
@@ -4553,6 +4553,251 @@ with sync_playwright() as p:
     # najdalej, jak się da, od przyczyny. Ten sam błąd już raz tu był.
     pg.evaluate("""() => { SRV.on = false; SRV.user = null;
       PLAT = null; PLAT_PYTANO = false; go('dHome'); }"""); odswiez(pg, 250)
+
+    sekcja('LISTY ZAKUPÓW')
+    # Lista odpowiada na jedno pytanie: co kupić. Nie jest drugim food costem —
+    # ceny idą z faktur NA listę i nigdy z powrotem.
+    LISTY = """() => {
+      SRV.on = true; SRV.user = {email:'szef@lokal.pl', role:'owner'};
+      SPRZ_PUL = {}; SPRZ_PUL_KLUCZ = zakresPulpitu().od + '|' + zakresPulpitu().doo;
+      PLAT = {czas: Math.floor(Date.now()/1000)}; PLAT_PYTANO = true;
+      DB.staff = [{id:'os-a', name:'Ania Kowalska', email:'ania@lokal.pl'},
+                  {id:'os-b', name:'Marek Nowak', email:'marek@lokal.pl'}];
+      DB.zakupy.dostawcy = {'5260250995':{nazwa:'MAKRO Cash and Carry Polska S.A.'}};
+      DB.listyZakupow = [
+       {id:'lz1', nazwa:'Piątek — MAKRO', nip:'5260250995', osoba:'os-a',
+        udostepniona:['os-a','os-b'], zamknieta:false, utworzona:'2026-12-01',
+        pozycje:[
+          {id:'p1', nazwa:'ŁOSOŚ ATL.FILET TRIM E 1-1,5KG', ilosc:2, jm:'kg',
+           cena:89.90, vat:5, data:'2026-11-28', zrobione:false},
+          {id:'p2', nazwa:'NORI PŁATY 100SZT', ilosc:1, jm:'opak.', cena:49.50,
+           vat:23, data:'2026-11-21', zrobione:true},
+          {id:'p3', nazwa:'ocet ryżowy', ilosc:3, jm:'l', cena:10, vat:null,
+           zrobione:false},
+          {id:'p4', nazwa:'worki na śmieci 60 l', ilosc:1, jm:'', cena:null,
+           vat:null, zrobione:false}]},
+       {id:'lz2', nazwa:'Drobne', nip:'', osoba:'os-b', udostepniona:[],
+        zamknieta:false, utworzona:'2026-11-30',
+        pozycje:[{id:'q1', nazwa:'Taśma', ilosc:1, zrobione:false}]},
+       {id:'lz3', nazwa:'Selgros 28.11', nip:'', osoba:'os-b', udostepniona:[],
+        zamknieta:true, utworzona:'2026-11-28', pozycje:[]}];
+      // Tryb serwerowy w teście offline budzi dwie drogi do sieci, a przez `file://`
+      // nie ma dokąd pójść: zapis bazy i doczytanie pozycji fakturowych. Uciszamy
+      // dokładnie te dwie, a nie cały SRV — reszta sekcji ma chodzić tak, jak
+      // u właściciela z serwerem.
+      window.__zapasPush = SRV.pushNow;
+      SRV.pushNow = async () => {};
+      ZAK = {}; ZAK_KLUCZ = zakZakres().od + '|' + zakZakres().doo;
+      LISTA_OTW = 'lz1'; save(); go('dListy'); }"""
+    pg.evaluate(LISTY); odswiez(pg, 400)
+
+    ekr = pg.evaluate("""() => {
+      const t = [...document.querySelectorAll('.lz')];
+      const poz = [...document.querySelectorAll('.poz')];
+      const kafle = [...document.querySelectorAll('#lzKarta .tile')];
+      return {list: t.length,
+              zamknietych: document.querySelectorAll('.lz.zamkn').length,
+              pozycji: poz.length,
+              kupionych: document.querySelectorAll('.poz.kupione').length,
+              doKupienia: kafle[0].querySelector('.val').textContent.trim(),
+              wartosc: kafle[1].querySelector('.val').textContent.trim(),
+              uwaga: kafle[1].querySelector('.sub2').textContent.trim()}; }""")
+    check('widać wszystkie listy, zamknięta przygaszona',
+          ekr['list'] == 3 and ekr['zamknietych'] == 1, ekr)
+    check('pozycje listy z odhaczonymi',
+          ekr['pozycji'] == 4 and ekr['kupionych'] == 1, ekr)
+    check('„do kupienia" liczy nieodhaczone', ekr['doKupienia'] == '3', ekr)
+    # 2 × 89,90 × 1,05 = 188,79; 1 × 49,50 × 1,23 = 60,89; 3 × 10 bez stawki = 30 netto;
+    # worki bez ceny w ogóle nie wchodzą.
+    check('wartość brutto policzona ze stawek z faktur',
+          ekr['wartosc'] == pg.evaluate("() => zlPul(279.68)"), ekr)
+    # Suma, która milczy o pozycjach bez stawki i bez ceny, kłamie w trzecim miejscu
+    # po przecinku i nikt nie umie potem wytłumaczyć różnicy.
+    check('i mówi wprost, czego nie umiała policzyć',
+          'po netto' in ekr['uwaga'] and 'bez ceny' in ekr['uwaga'], ekr)
+    check('pozycja bez stawki mówi o tym w swoim wierszu', pg.evaluate(
+          """() => [...document.querySelectorAll('.poz')]
+               .some(e => e.textContent.indexOf('bez stawki VAT') >= 0)"""))
+
+    # --- dopisywanie ---
+    ileBylo = pg.evaluate("() => listaPoId('lz1').pozycje.length")
+    pg.evaluate("""() => { const i = DB.ingredients[0];
+      dodajPozycje('lz1', i.id, i.name); }"""); odswiez(pg, 250)
+    nowa = pg.evaluate("""() => { const l = listaPoId('lz1');
+      const p = l.pozycje[l.pozycje.length - 1];
+      const i = DB.ingredients[0];
+      return {nazwa: p.nazwa, ing: p.ing === i.id, jm: p.jm === (i.unit || ''),
+              cena: Math.round(p.cena * 1e6) / 1e6,
+              zBazy: Math.round(i.packPrice / i.packQty * 1e6) / 1e6,
+              vat: p.vat, ile: l.pozycje.length}; }""")
+    # Bez dostawcy nie ma faktury, z której wziąć stawkę — zostaje cena z bazy,
+    # a ceny zakupu w tej aplikacji zawsze są NETTO.
+    check('składnik bez dostawcy wchodzi z ceną z bazy, po netto',
+          nowa['ile'] == ileBylo + 1 and nowa['ing'] and nowa['jm']
+          and nowa['cena'] == nowa['zBazy'] and nowa['vat'] is None, nowa)
+    pg.evaluate("() => dodajPozycje('lz1', '', 'worek na lód')"); odswiez(pg, 200)
+    wlasna = pg.evaluate("""() => { const l = listaPoId('lz1');
+      const p = l.pozycje[l.pozycje.length - 1];
+      return {nazwa: p.nazwa, cena: p.cena, ing: p.ing}; }""")
+    # Nie wszystko, co się kupuje, jest składnikiem — lista MUSI przyjmować wpis z palca.
+    check('wpis z palca wchodzi bez ceny i bez składnika',
+          wlasna['nazwa'] == 'worek na lód' and wlasna['cena'] is None
+          and not wlasna['ing'], wlasna)
+
+    # --- kilka pozycji fakturowych do jednego składnika ---
+    pg.evaluate("""() => {
+      const i = DB.ingredients[0];
+      DB.zakupy.dopasowania = {'losos-trim': {ing: i.id, przelicz: 1},
+                               'losos-platy': {ing: i.id, przelicz: 2.8}};
+      // Daty liczone OD DZIŚ, nie wpisane: ekran zakupów czyta okno 90 dni wstecz,
+      // więc wpisana data prędzej czy później z tego okna wypada i sekcja wywraca
+      // się w dniu, w którym nikt jej nie ruszał. Ta rodzina błędów ma tu już
+      // pięć głów — dane testu muszą powstawać WEWNĄTRZ okna, którego dotyczą.
+      const dzien = i => przesunISO(todayISO(), i);
+      ZAK = {
+        'w1': {data: dzien(-5), nip:'5260250995', klucz:'losos-trim',
+               opis:'ŁOSOŚ ATL.FILET TRIM E 1-1,5KG', jm:'kg', cena:89.90, vat:5},
+        'w2': {data: dzien(-60), nip:'5260250995', klucz:'losos-platy',
+               opis:'ŁOSOŚ ŚWIEŻY PŁAT SKIN-ON', jm:'szt.', cena:94.50, vat:5}};
+      ZAK_KLUCZ = 'x'; render(); }"""); odswiez(pg, 250)
+    check('dwie nazwy fakturowe do jednego składnika', pg.evaluate(
+          "() => pozycjeDostawcy(DB.ingredients[0].id, '5260250995').length") == 2)
+    pg.evaluate("""() => { const i = DB.ingredients[0];
+      dodajPozycje('lz1', i.id, i.name); }"""); odswiez(pg, 300)
+    okno = pg.evaluate("""() => {
+      const b = [...document.querySelectorAll('#dlgBody .wyb')];
+      return {otwarte: DLG.open, opcji: b.length,
+              nazwy: b.map(x => x.querySelector('.wyb-nazwa').textContent),
+              daty: b.map(x => x.querySelector('.wyb-pod').textContent.indexOf('faktura') >= 0),
+              wysokosc: b.length ? Math.round(b[0].getBoundingClientRect().height) : 0}; }""")
+    # Tylko człowiek wie, o którą postać towaru chodzi — zgadywanie wybrałoby raz
+    # dobrze, a raz źle i nikt by nie wiedział, kiedy.
+    check('przy kilku pozycjach pyta, zamiast zgadywać',
+          okno['otwarte'] and okno['opcji'] == 2, okno)
+    check('każda mówi, z kiedy jest cena',
+          len(okno['daty']) == 2 and all(okno['daty']), okno)
+    check('wiersz wyboru pod palec', okno['wysokosc'] >= 44, okno)
+    pg.click('#dlgBody .wyb'); odswiez(pg, 300)
+    zWyboru = pg.evaluate("""() => { const l = listaPoId('lz1');
+      const p = l.pozycje[l.pozycje.length - 1];
+      return {nazwa: p.nazwa, jm: p.jm, cena: p.cena, vat: p.vat, data: p.data,
+              klucz: p.klucz, otwarte: DLG.open}; }""")
+    # Na półce szuka się nazwy Z FAKTURY, nie naszej nazwy składnika.
+    check('wybrana pozycja wchodzi z nazwą, jednostką, ceną i stawką z faktury',
+          zWyboru['nazwa'] == 'ŁOSOŚ ATL.FILET TRIM E 1-1,5KG' and zWyboru['jm'] == 'kg'
+          and zWyboru['cena'] == 89.9 and zWyboru['vat'] == 5
+          and zWyboru['data'] == pg.evaluate("() => przesunISO(todayISO(), -5)")
+          and not zWyboru['otwarte'], zWyboru)
+
+    # --- kafelek na Pulpicie ---
+    pg.evaluate("() => go('dHome')"); odswiez(pg, 400)
+    kaf = pg.evaluate("""() => {
+      const z = document.getElementById('pulZakupy');
+      const g = document.querySelector('.karta-graf');
+      const w = [...document.querySelectorAll('.lzk-w')];
+      const st = e => getComputedStyle(e);
+      return {jest: !!z, obokGrafiku: Math.abs(g.getBoundingClientRect().top
+                                             - z.getBoundingClientRect().top) < 2,
+              wierszy: w.filter(e => e.style.display !== 'none').length,
+              pierwszy: w[0].querySelector('.lzk-n').textContent,
+              zlotowki: z.textContent.indexOf('zł') >= 0,
+              wagi: [...new Set(w.map(e => st(e.querySelector('.lzk-n')).fontWeight))]}; }""")
+    check('kafelek zakupów stoi obok grafiku', kaf['jest'] and kaf['obokGrafiku'], kaf)
+    check('niesie tylko otwarte listy', kaf['wierszy'] == 2, kaf)
+    # Moja lista jest pierwsza — i to jest CAŁE wyróżnienie. Karty do czytania nie
+    # mają pogrubień, a kafelek Pulpitu jest kartą do czytania.
+    check('moja lista pierwsza, bez pogrubienia',
+          kaf['pierwszy'].startswith('Piątek') and kaf['wagi'] == ['400'], kaf)
+    # Pieniądze zostały na ekranie. Dzięki temu kafelek wygląda tak samo dla
+    # właściciela i dla kucharza i nie trzeba go nikomu przycinać.
+    check('i ani jednej złotówki', kaf['zlotowki'] is False, kaf)
+
+    # „Tyle, ile się zmieści" ma znaczyć tyle, ile się mieści — a reszta ma o sobie
+    # powiedzieć. Ciche przycięcie kłamałoby o liczbie list.
+    pg.evaluate("""() => {
+      for(let i = 0; i < 12; i++) DB.listyZakupow.push({id:'x'+i, nazwa:'Lista '+i,
+        nip:'', osoba:'', udostepniona:[], zamknieta:false, pozycje:[],
+        utworzona:'2026-11-0'+(i%9)});
+      save(); render(); }"""); odswiez(pg, 400)
+    for szer in (320, 390):
+        pg.set_viewport_size({'width': szer, 'height': 844}); odswiez(pg, 350)
+        duzo = pg.evaluate("""() => {
+          const box = document.querySelector('#pulZakupy .lzk');
+          const w = [...document.querySelectorAll('.lzk-w')];
+          const m = document.querySelector('.lzk-wiecej');
+          const g = document.querySelector('.karta-graf').getBoundingClientRect();
+          const z = document.getElementById('pulZakupy').getBoundingClientRect();
+          return {widocznych: w.filter(e => e.style.display !== 'none').length,
+                  wszystkich: w.length,
+                  zapowiedz: m ? m.textContent : null,
+                  przyciete: box.scrollHeight > box.clientHeight + 0.5,
+                  obokSiebie: Math.abs(g.top - z.top) < 2,
+                  rownaWysokosc: Math.abs(g.height - z.height) < 2,
+                  stronaWBok: Math.round(document.documentElement.scrollWidth
+                                         - innerWidth)}; }""")
+        check('na %d px kafelek mieści, ile się da, i nic nie wystaje' % szer,
+              duzo['widocznych'] > 0 and not duzo['przyciete']
+              and duzo['stronaWBok'] <= 0, (szer, duzo))
+        # Kafelek bez sufitu rośnie i ciągnie za sobą cały rząd siatki — miniatura
+        # grafiku robiła się wtedy paskiem na pół ekranu.
+        check('nie rozpycha rzędu: stoi obok grafiku i ma jego wysokość',
+              duzo['obokSiebie'] and duzo['rownaWysokosc'], (szer, duzo))
+        check('a reszta list mówi o sobie',
+              duzo['zapowiedz'] is not None
+              and str(duzo['wszystkich'] - duzo['widocznych']) in duzo['zapowiedz'],
+              (szer, duzo))
+    pg.set_viewport_size({'width': 1400, 'height': 1000}); odswiez(pg, 300)
+
+    # --- granice ---
+    # Pracownik chodzi po sklepie, więc listy widzi — ale tylko swoje.
+    pg.evaluate("""() => { SRV.user = {email:'marek@lokal.pl', role:'staff'};
+      go('dListy'); }"""); odswiez(pg, 350)
+    prac = pg.evaluate("""() => ({
+      widok: VIEW, widoczne: listyWidoczne().map(l => l.id),
+      przyciskNowa: !!document.getElementById('lzNowa'),
+      ustawienia: !!document.getElementById('lzUstaw'),
+      edycjaPozycji: document.querySelectorAll('[data-edyt]').length,
+      odhaczanie: document.querySelectorAll('input[data-poz]').length}) """)
+    check('pracownik widzi tylko swoje i współdzielone',
+          sorted(prac['widoczne']) == ['lz1', 'lz2', 'lz3'], prac)
+    check('ale nie zakłada list ani nie zmienia ustawień',
+          not prac['przyciskNowa'] and not prac['ustawienia'], prac)
+    check('i nie poprawia pozycji — od tego jest zarząd',
+          prac['edycjaPozycji'] == 0, prac)
+    check('odhaczać za to może, bo to on kupuje', prac['odhaczanie'] > 0, prac)
+    # Ekran musi być na liście ekranów bez pieniędzy, inaczej render odbiłby
+    # kucharza na Pulpit przy pierwszym przerysowaniu.
+    check('ekran list jest ekranem bez pieniędzy', pg.evaluate(
+          "() => EKRANY_BEZ_CEN.has('dListy')"))
+    pg.evaluate("""() => { SRV.user = {email:'podglad@lokal.pl', role:'viewer'};
+      go('dListy'); }"""); odswiez(pg, 300)
+    check('podgląd list nie dostaje wcale', pg.evaluate(
+          "() => VIEW !== 'dListy' && !maListy()"))
+
+    # --- migracja ---
+    check('stara baza bez list dostaje pustą listę', pg.evaluate("""() => {
+      const zapas = DB.listyZakupow;
+      delete DB.listyZakupow;
+      migrateAll();
+      const ok = Array.isArray(DB.listyZakupow) && DB.listyZakupow.length === 0;
+      DB.listyZakupow = zapas;
+      return ok; }"""))
+
+    # Sekcja podnosi `SRV.on`, więc musi go ODŁOŻYĆ — zostawiony budzi kafelki
+    # serwerowe w następnych sekcjach i sypie błędami przez `file://` na samym
+    # końcu suity, czyli najdalej, jak się da, od przyczyny. Przy okazji wraca
+    # prawdziwy zapis, uciszony na czas tej sekcji.
+    pg.evaluate("""() => { SRV.on = false; SRV.user = null; LISTA_OTW = null;
+      // Zaległy licznik MUSI zginąć przed przywróceniem prawdziwego zapisu:
+      // `setTimeout(()=>this.pushNow(), 600)` rozwiązuje `pushNow` dopiero
+      // w chwili odpalenia, więc licznik ustawiony przy podstawionym zapisie
+      // wołał prawdziwy — już po sekcji, przez `file://`. Raz na kilka przebiegów
+      // sypało to błędem w konsoli i wyglądało na błąd zupełnie gdzie indziej.
+      clearTimeout(SRV.timer); SRV.dirty = false;
+      if(window.__zapasPush){ SRV.pushNow = window.__zapasPush;
+                              delete window.__zapasPush; }
+      DB.listyZakupow = []; ZAK = null; ZAK_KLUCZ = null;
+      DB.zakupy.dopasowania = {}; save(); go('dHome'); }"""); odswiez(pg, 300)
 
     sekcja('ZOBOWIĄZANIA Z CU 2.0: RACHUNEK W n8n')
     # Kafelek pokazuje trzy liczby, ale LICZY je węzeł „Policz trzy liczby" w workflow —
