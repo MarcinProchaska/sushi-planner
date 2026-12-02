@@ -406,6 +406,84 @@ Kto nie stoi w grafiku (albo nie jest zalogowany) widzi na miniaturze dni, w kt�
 ludzi. Podtytuły kafelków Pulpitu zostają na dużym ekranie, a poniżej 760 px znikają — nazwa
 i liczba wystarczą, a zaoszczędzony wiersz to na telefonie realna różnica.
 
+### Listy zakupów
+
+Lista odpowiada na jedno pytanie: **co kupić**. Nie jest rejestrem zakupów ani drugim
+food costem — ruch idzie w jedną stronę, z faktur na listę, i nic z niej nie wraca
+do historii cen ani do rachunku kosztów.
+
+Dlatego ceny biorą się tu z **ostatniej faktury**, a nie ze średniej ważonej, którą
+liczy ekran Zakupów. To nie są dwa rachunki tej samej rzeczy: food cost odpowiada
+„ile kosztuje składnik w recepturze", a lista — „ile zapłacę przy kasie". Dwa różne
+pytania mają prawo dać dwie różne liczby.
+
+**Dostawca jest opcją, nie wymogiem.** Lista bez dostawcy działa jak kartka: nazwa
+i ilość. Po wskazaniu dostawcy dopisywane pozycje biorą jego **nazwy towarów,
+opakowania i ceny z faktur** — czytamy w tym celu istniejące dopasowania
+(`DB.zakupy.dopasowania`) od drugiej strony: skoro wiążą nazwę fakturową ze składnikiem,
+to mając składnik i NIP wiemy, pod jakimi nazwami ten dostawca nam go sprzedaje.
+**Kilka nazw na jeden składnik → okno wyboru**, bo tylko człowiek wie, o którą postać
+towaru chodzi. Przy każdej stoi data faktury: cena jest tyle warta, ile ta data.
+Pozycja kupowana ostatnio dawniej niż 90 dni temu (okno ekranu Zakupów) w ogóle się
+nie pojawi — i słusznie, bo półroczna cena nie jest odpowiedzią na „ile zapłacę".
+
+**Lista przyjmuje wpis z palca.** Nie wszystko, co się kupuje, jest składnikiem w bazie;
+„worki na śmieci" też mają prawo stanąć na liście. Stąd `combo()` z `{wolny:true}`,
+nigdy `<datalist>`.
+
+**Suma mówi, czego nie umiała policzyć.** Pozycja bez stawki VAT wchodzi po netto,
+pozycja bez ceny nie wchodzi wcale — i kafelek wartości pisze o tym wprost
+(„w tym 1 pozycja po netto, 1 pozycja bez ceny"). Suma, która o tym milczy, kłamie
+w trzecim miejscu po przecinku i nikt nie umie potem wytłumaczyć różnicy.
+
+#### Kto widzi, kto robi, kto odhacza
+
+Listę można **przypisać osobie** i **współdzielić** z wybranymi. Zarząd widzi wszystkie
+listy; reszta widzi te, które są jej przypisane albo z nią współdzielone.
+
+**To porządkowanie, nie tajemnica.** `/api/data` wysyła bazę każdemu zalogowanemu, więc
+ukrycie listy w interfejsie jest kosmetyką — okno ustawień mówi o tym wprost, żeby nikt
+nie wpisał tam niczego, co ma być ukryte. Prawdziwe odgrodzenie wymagałoby osobnej trasy
+per lista, a do tego serwer musiałby wycinać listy z `/api/data` — i wtedy **następny
+zapis takiego klienta skasowałby listy, których nie widzi**, bo `PUT /api/data` zapisuje
+bazę w całości.
+
+**Odhaczanie idzie wąską trasą `POST /api/listy`**, na wzór `POST /api/shift`: zmienia
+**wyłącznie pole `zrobione` jednej pozycji** i nic poza tym. Istnieje dlatego, że kucharz
+ma odhaczać zakupy w sklepie, a nie ma — i mieć nie powinien — prawa zapisu całej bazy:
+jednym `PUT` nadpisałby cenniki, receptury i grafik. Osobny test próbuje przemycić tą
+trasą nazwę, cenę i zamknięcie listy; nic z tego nie przechodzi.
+
+**Ceny pozycji są wycinane dla „pracownika" i „podglądu"** tak samo jak ceny składników.
+Pozycje listy niosą własne ceny, przepisane z faktur — bez wycięcia kucharz zobaczyłby
+na liście dokładnie te liczby, które aplikacja chowa przed nim wszędzie indziej. Sama
+lista zostaje: to po nią idzie do sklepu.
+
+#### Kafelek na Pulpicie
+
+Grafik wrócił do **standardowej szerokości** (rozciągnięcie na dwa kafelki z 1.111.0
+odpada), a obok niego stanął kafelek zakupów. Przy połowie szerokości komórka dnia ma
+dalej 18 px i miesiąc czyta się bez trudu — sprawdzone pomiarem, nie na oko.
+
+Kafelek niesie **nazwy otwartych list i liczbę pozycji**. Pieniędzy tam nie ma — są na
+ekranie — więc wygląda tak samo dla właściciela i dla kucharza i nie trzeba go nikomu
+przycinać. Moja lista stoi pierwsza i **to jest całe wyróżnienie**: karty do czytania
+nie mają pogrubień.
+
+**„Tyle list, ile się zmieści" liczy pomiar**, nie próg w CSS. Dwie pułapki po drodze,
+obie warte zapamiętania:
+
+1. Kafelek bez sufitu **rośnie i ciągnie za sobą cały rząd siatki** — dwanaście list
+   zrobiło z miniatury grafiku pasek na pół ekranu. Obie karty rosły zgodnie, więc
+   pomiar „są równej wysokości" niczego nie wykrywał.
+2. Sufitu **nie wolno liczyć z wysokości karty sąsiada**: komórki siatki rozciągają się
+   do najwyższej w rzędzie, więc karta grafiku ma zawsze dokładnie tyle, co my. Rachunek
+   wychodził kołowy i przycinał wszystko do zera.
+
+Mierzymy więc **treść** sąsiada — samą miniaturę kalendarza. To zresztą uczciwiej opisuje
+regułę: tyle wierszy, ile mieści się obok kalendarza. Reszta nie znika po cichu, tylko
+mówi o sobie ostatnim wierszem („+ 8 więcej") — ciche przycięcie kłamałoby o liczbie list.
+
 ### Faktury z CU 2.0: kafelek i zestawienie
 
 Faktury kosztowe prowadzi **CU 2.0** (`https://cu.dephos.com`) — system finansowy DEPHOS
@@ -1829,6 +1907,7 @@ przestaje działać, więc `test-serwer.py` sprawdza każdą z osobna:
 | `POST /api/sprzedaz` | klucz w nagłówku `X-Token` (n8n) | przyjęcie sprzedaży z automatów |
 | `POST /api/platnosci` | klucz w nagłówku `X-Token` (n8n) | trzy liczby zobowiązań z CU 2.0 |
 | `GET /api/platnosci` | `owner`+`admin` | stan zobowiązań: sumy, lista faktur i słownik statusów (`?odswiez=1` pomija bufor) |
+| `POST /api/listy` | wszyscy poza `viewer`, na swojej liście | odhaczenie jednej pozycji — zmienia WYŁĄCZNIE `zrobione` |
 | `POST /api/platnosci/status` | `owner`+`admin` | zmiana statusu jednej faktury w CU 2.0 |
 | `GET/POST /api/platnosci/ustawienia` | `owner` | klucz CU 2.0 i id firmy; klucz nigdy nie wraca |
 | `POST /api/platnosci/sprawdz` | `owner` | sprawdzenie połączenia z CU 2.0 |
@@ -2997,8 +3076,8 @@ w `rysuj()`. Test na to jest w sekcji **GRAFIK: PORZĄDKI I ODPORNOŚĆ**.
 
 ```bash
 pip install playwright && playwright install chromium
-python3 test-offline.py        # 1552 asercji — silnik, widoki, wydruki, grafik, język wizualny  (~75 s)
-python3 test-serwer.py         # 486 asercji — logowanie, poziomy uprawnień, konflikty, PDF, zapisy  (~50 s)
+python3 test-offline.py        # 1582 asercji — silnik, widoki, wydruki, grafik, język wizualny  (~75 s)
+python3 test-serwer.py         # 502 asercji — logowanie, poziomy uprawnień, konflikty, PDF, zapisy  (~50 s)
 bash    test-aktualizacji.sh   #  28 asercji — pełny cykl aktualizacji i wycofania
 ```
 
