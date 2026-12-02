@@ -511,7 +511,10 @@ dialog::backdrop{background:rgba(0,0,0,.42)}
      miniatura miesiąca ściśnięta do połowy ekranu przestaje być czytelna, a przy okazji
      ustawiała wysokość rzędu, w którym stały obok niej pieniądze. Pieniądze schodzą
      pod spód, do własnego rzędu. */
-  .pulpit .karta-graf{grid-column:1 / -1}
+  /* Grafik wrócił do standardowej szerokości (1.116.0): obok niego staje kafelek
+     zakupów. Rozciągnięcie na dwa kafelki dawało większe cyfry, ale przy połowie
+     szerokości komórka dnia ma dalej 18 px i miesiąc czyta się bez trudu —
+     sprawdzone pomiarem, nie na oko. */
   /* Miniatura ma stałe 190 px, bo na dużym ekranie dzieli kafelek z resztą treści.
      Rozciągnięta na dwie kolumny karta zostawiała pod nią pustą prawą połowę, więc
      tutaj zdejmujemy ograniczenie — cyfry rosną razem z kartą i czyta się je z ręki. */
@@ -742,6 +745,83 @@ button.slot:not(.pusty):hover{border-color:var(--axis)}
 /* Wielka liczba siedziała 10 px pod nagłówkiem, a pod nią stał jeszcze podpis — trzy
    wiersze na jedną informację. Podpis zniknął, więc i odstęp może być mniejszy. */
 #pulSprzedaz .val,#pulPlatnosci .val{margin-top:6px}
+
+/* ---------------------------------------------------------------------------
+   KAFELEK ZAKUPÓW: lista list
+
+   Nie ma tu wielkiej liczby ani pieniędzy — są nazwy list i liczba pozycji.
+   Wysokość równa się miniaturze kalendarza obok; ile wierszy się w niej zmieści,
+   liczy `dopasujKafelekZakupow()` pomiarem, bo zależy to od szerokości ekranu.
+   Bez pogrubień: karta do czytania ich nie ma, a moja lista jest po prostu pierwsza.
+   -------------------------------------------------------------------------- */
+#pulZakupy{display:flex;flex-direction:column}
+.lzk{margin-top:8px;padding-top:5px;border-top:1px solid var(--grid);
+  flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column}
+.lzk-w{display:flex;justify-content:space-between;align-items:baseline;gap:8px;
+  padding:2px 0;flex:none}
+/* Nazwa ma zostać w JEDNYM wierszu — o liczbę wierszy toczy się tu cała gra,
+   więc długa nazwa jest ucinana, a nie łamana. */
+.lzk-n{font-size:12.5px;color:var(--ink-2);white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;min-width:0}
+.lzk-i{font-size:12.5px;flex:none}
+.lzk-wiecej{font-size:11px;color:var(--muted);padding-top:2px;flex:none}
+.lzk-pusto{font-size:12.5px;color:var(--muted)}
+
+/* ---------------------------------------------------------------------------
+   EKRAN LIST ZAKUPÓW
+   -------------------------------------------------------------------------- */
+.lz{display:flex;align-items:flex-start;gap:12px;width:100%;padding:12px 0;
+  border-top:1px solid var(--grid);background:none;border-left:0;border-right:0;
+  border-bottom:0;border-radius:0;cursor:pointer;font-family:inherit;color:inherit;
+  text-align:left}
+.lz:first-of-type{border-top:0}
+.lz:hover .lz-nazwa{color:var(--marka)}
+.lz.wybr{outline:var(--ramka-wybor);outline-offset:-1px;border-radius:var(--r-1);
+  padding-left:8px;padding-right:8px}
+.lz-gl{flex:1;min-width:0;display:block}
+.lz-nazwa{display:block;font-weight:var(--w-2);font-size:15px}
+.lz-pod{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.lz-licz{text-align:right;white-space:nowrap;flex:none}
+.lz-licz .num{display:block;font-size:15px}
+.lz-licz .hint{display:block;margin:2px 0 0}
+.lz.zamkn{opacity:.55}
+
+/* Pozycja listy. Pole wyboru ma 22 px, bo odhacza się je palcem w sklepie —
+   przy 16 px trafia się w sąsiedni wiersz. */
+.poz{display:flex;align-items:flex-start;gap:10px;padding:10px 0;
+  border-top:1px solid var(--grid)}
+.poz:first-of-type{border-top:0}
+.poz>input[type=checkbox]{width:22px;height:22px;flex:none;margin:2px 0 0}
+.poz-gl{flex:1;min-width:0;display:block;background:none;border:0;padding:0;
+  font-family:inherit;color:inherit;text-align:left;cursor:pointer}
+.poz-nazwa{display:block;font-size:14px;overflow-wrap:anywhere}
+button.poz-gl:hover .poz-nazwa{color:var(--marka)}
+.poz-pod{display:block;color:var(--muted);font-size:11px;margin-top:2px;
+  overflow-wrap:anywhere}
+.poz-kw{text-align:right;white-space:nowrap;font-size:13px;flex:none}
+.poz.kupione .poz-nazwa{text-decoration:line-through;color:var(--muted)}
+.poz.kupione .poz-kw{color:var(--muted)}
+
+/* Wybór pozycji fakturowej — wiersze pod palec, jak wybór statusu faktury. */
+.wyblista{display:flex;flex-direction:column;gap:6px}
+.wyb{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;
+  width:100%;min-height:46px;padding:11px 12px;border:1px solid var(--border);
+  border-radius:var(--r-1);background:var(--surface);cursor:pointer;
+  font-family:inherit;color:var(--ink);text-align:left}
+.wyb:hover{background:var(--surface-2)}
+.wyb-gl{min-width:0;display:block}
+.wyb-nazwa{display:block;font-size:14px;font-weight:var(--w-2);overflow-wrap:anywhere}
+.wyb-pod{display:block;color:var(--muted);font-size:11px;margin-top:2px}
+.wyb-kw{text-align:right;white-space:nowrap;font-size:13px;flex:none}
+.wyb-kw .hint{display:block;margin:2px 0 0}
+
+/* Kto widzi listę: pastylki z polem wyboru. Zaznaczenie nosi czerwoną ramkę,
+   bo w tej aplikacji czerwona ramka znaczy wybór. */
+.osoby{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.osoba-chk{display:inline-flex;align-items:center;gap:6px;padding:7px 10px;
+  border:1px solid var(--border);border-radius:999px;font-size:13px;cursor:pointer}
+.osoba-chk input{width:16px;height:16px;margin:0;flex:none}
+.osoba-chk.wyb-on{outline:var(--ramka-wybor);outline-offset:-1px}
 
 /* Kafelek faktur dzieli z kafelkiem sprzedaży cały układ pod kreską — to ta sama
    rzecz: wielka liczba i kilka mniejszych pod nią. */
@@ -1178,6 +1258,12 @@ body.ro [data-ro-hide]{display:none!important}
   #ekrFaktury table[data-tbl="faktury"] .small{font-size:11px}
 }
 @media(max-width:400px){
+  /* Nagłówki kolumn trzymały tabelę szerzej niż jej treść: „Kwota brutto" ze znakiem
+     sortowania nie miało gdzie się złamać i samo wymuszało 106 px. Nowsze Chromium
+     mierzy pismo odrobinę szerzej i te 7 px nadmiaru wyszło na wierzch — tabela,
+     która mieściła się co do piksela, przestała się mieścić. Pozwalamy nagłówkom
+     łamać się tak samo jak treści pod nimi. */
+  #ekrFaktury table[data-tbl="faktury"] th{white-space:normal;overflow-wrap:anywhere}
   /* `nowrap` na plakietce to twarda podłoga szerokości kolumny: „DO ZAPŁATY" nie ma
      gdzie się złamać i na 320 px rozpychało tabelę poza kartę — ten sam mechanizm,
      co numer faktury miesiąc wcześniej. Tu wolno jej się złamać; status czyta się
@@ -1347,6 +1433,7 @@ body.bezCen .side #grp-narzedzia{display:none}
     <button class="nav" data-v="graf" data-ik="kalendarz"><span class="lbl">Grafik</span><span class="cnt uwaga" id="cGraf"></span></button>
     <button class="nav" data-v="dSprzedaz" id="navSprzPul" data-ik="kasa"><span class="lbl">Sprzedaż</span></button>
     <button class="nav" data-v="dFaktury" id="navFakPul" data-ik="platnosc"><span class="lbl">Faktury</span></button>
+    <button class="nav" data-v="dListy" id="navListy" data-ik="koszyk"><span class="lbl">Zakupy</span></button>
     <button class="nav" data-v="dPrep" data-ik="mata"><span class="lbl">Przygotowanie</span></button>
     <button class="nav" data-v="dRolki" data-ik="rolka"><span class="lbl">Rolki</span></button>
     <button class="nav" data-v="dZest" data-ik="taca"><span class="lbl">Zestawy</span></button>
@@ -2031,6 +2118,10 @@ const IKONY = {
   /* banknot — jedyny ekran, na którym patrzy się na wpływy, a nie na koszt */
   faktura:'<path d="M6 3.5h7.6L18.5 8.4v12.1H6z"/><path d="M13.4 3.6v5h5"/>'
   ,platnosc:'<path d="M5 3.5h6.6L16 7.9v4.3"/><path d="M11.5 3.6v4.3h4.3"/>'
+  /* Koszyk — własny znak. Powtórzony znak w menu musiałby znaczyć powtórzoną rzecz,
+     a Zakupy z KSeF to co innego niż lista do zrobienia. */
+  ,koszyk:'<path d="M3 4h2l2.2 9.2h9.1L18 7H6"/><circle cx="9" cy="17" r="1.3"/>'
+    + '<circle cx="16" cy="17" r="1.3"/>'
           +'<path d="M5 3.5v17h5.5"/><circle cx="16.5" cy="16.5" r="4.6"/>'
           +'<path d="M16.5 14.4v4.2M15.2 15.6h2.1a.9.9 0 010 1.8h-1.6a.9.9 0 000 1.8h2.1"/>'
          +'<path d="M8.8 12.4h6.4M8.8 15.8h4.2"/>',
@@ -2671,6 +2762,15 @@ function migrateAll(){
      Decyzji jest kilkadziesiąt i nie rosną z czasem, więc ich miejsce jest w bazie. */
   DB.zakupy = Object.assign({pomijaniNip: [], dostawcy: {}, dopasowania: {},
                              pomijane: {}, pomijaneU: {}, pomijanePoz: {}}, DB.zakupy || {});
+  /* Listy zakupów. Mieszkają w bazie, a nie w pamięci przeglądarki, bo to jedyny
+     sposób, żeby „współdzielona z Anią" znaczyło cokolwiek — baza jedzie przez
+     /api/data na wszystkie urządzenia. Osoby trzymamy jako identyfikatory z DB.staff;
+     sam serwer dochodzi do nich po adresie zalogowanego konta. */
+  DB.listyZakupow = DB.listyZakupow || [];
+  DB.listyZakupow.forEach(l=>{
+    l.pozycje = l.pozycje || [];
+    l.udostepniona = l.udostepniona || [];
+  });
   DB.preps       = DB.preps || [];
   DB.ingredients = DB.ingredients || [];
   DB.items       = DB.items || [];
@@ -4236,6 +4336,7 @@ function rysuj(){
   // komu pokazać. Pozycja w menu znika razem z ekranem, żeby nie prowadziła donikąd.
   document.getElementById('navSprzPul').classList.toggle('hidden', !maSprzedaz());
   document.getElementById('navFakPul').classList.toggle('hidden', !maPlatnosci());
+  document.getElementById('navListy').classList.toggle('hidden', !maListy());
   if(!maSprzedaz() && VIEW==='dSprzedaz') VIEW='dHome';
   // Do ekranu prowadzą trzy drogi — kafelek, pozycja w menu i adres — więc granica
   // musi stać we wszystkich trzech. Tu jest ta trzecia.
@@ -4266,7 +4367,7 @@ function rysuj(){
                   graf:vGrafik, grafSzab:vGrafikSzablon,
                   load:vLoad, hist:vHist, sim:vSim, users:vUsers, set:vSet, fin:vFinanse,
                   rejestr:vRejestr, sprzedaz:vSprzedaz, dSprzedaz:vSprzedazDnia,
-                  dFaktury:vFaktury, zakupy:vZakupy,
+                  dFaktury:vFaktury, dListy:vListy, zakupy:vZakupy,
                   dHome:vPulpit, dSklad:vSklad, dPrep:vDzienPrzygotowanie, dRolki:vDzienRolki, dZest:vDzienZestawy,
                   dPack:vDzienPakowanie, driver:vKierowca, stock:vZasoby})[VIEW]();
   (POST[VIEW]||[]).forEach(f=>f());
@@ -4317,7 +4418,7 @@ function rysuj(){
 }
 /* Ekrany, na których nie ma ani jednej złotówki — to wszystko, co widzą poziomy 3 i 4. */
 const EKRANY_BEZ_CEN = new Set(['dHome', 'graf', 'dPrep', 'dRolki', 'dZest', 'dPack',
-                                'driver', 'stock', 'dSklad']);
+                                'driver', 'stock', 'dSklad', 'dListy']);
 const POST={};
 function after(v,fn){ (POST[v]=POST[v]||[]).push(fn); }
 /*PART2*/
