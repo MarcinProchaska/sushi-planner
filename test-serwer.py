@@ -1765,6 +1765,136 @@ try:
         check('a brak listy jest prawidłowy — sumy przychodzą same',
               wyslijP(komplet)[1]['faktury'] == [])
 
+        print('\n== LISTY ZAKUPÓW: WĄSKA TRASA ==')
+        # Podgląd ma tu własne okno: trasa niczego mu nie pozwala, a to jest
+        # granica, której nie sprawdzi żadne inne konto.
+        ctxV = br.new_context()
+        pgV = ctxV.new_page()
+        pgV.on('pageerror', lambda e: bledyA.append(str(e)))
+        pgV.goto(URL); pgV.wait_for_timeout(700)
+        pgV.fill('#lgMail', 'podglad@lokal.pl'); pgV.fill('#lgPass', 'tajnehaslo3')
+        pgV.click('#lgBtn'); pgV.wait_for_timeout(1800)
+        check('podgląd się loguje', pgV.locator('#loginWrap').count() == 0)
+        # Kucharz ma odhaczać zakupy w sklepie, a nie ma — i mieć nie powinien —
+        # prawa zapisu całej bazy. Stąd osobna trasa, która rusza JEDNO pole.
+        pg.evaluate("""async () => {
+          const st = await (await fetch('/api/data')).json();
+          st.data.staff = [{id:'os-a', name:'Ania', email:'ania@lokal.pl'},
+                           {id:'os-b', name:'Marek', email:'marek@lokal.pl'}];
+          st.data.listyZakupow = [
+            {id:'lz1', nazwa:'Piątek — MAKRO', nip:'', osoba:'os-a',
+             udostepniona:['os-b'], zamknieta:false,
+             pozycje:[{id:'p1', nazwa:'Łosoś', ilosc:2, jm:'kg', cena:89.9, vat:5,
+                       zrobione:false},
+                      {id:'p2', nazwa:'Ryż', ilosc:1, jm:'kg', cena:12.4, vat:5,
+                       zrobione:false}]},
+            {id:'lz2', nazwa:'Nie moja', nip:'', osoba:'', udostepniona:[],
+             zamknieta:false, pozycje:[{id:'q1', nazwa:'Taśma', zrobione:false}]},
+            {id:'lz3', nazwa:'Zamknięta', nip:'', osoba:'os-a', udostepniona:[],
+             zamknieta:true, pozycje:[{id:'r1', nazwa:'Coś', zrobione:false}]}];
+          await fetch('/api/data', {method:'PUT',
+            headers:{'Content-Type':'application/json'},
+            body: JSON.stringify({rev: st.rev, data: st.data})});
+          // Zapis poszedł z pominięciem SRV, więc strona ma teraz stary numer wersji.
+          // Bez dociągnięcia jej następna sekcja zapisuje ze starym `rev`, dostaje 409
+          // i po cichu nie zakłada swoich danych — a wywraca się dopiero ona.
+          await SRV.pull();
+        }""")
+        pg.wait_for_timeout(400)
+
+        def odhacz(cialo, strona=None):
+            return (strona or pg).evaluate("""async (c) => {
+              const r = await fetch('/api/listy', {method:'POST',
+                headers:{'Content-Type':'application/json'}, body: JSON.stringify(c)});
+              return {kod: r.status, j: await r.json().catch(() => ({}))}; }""", cialo)
+
+        def pozycja(idl, idp):
+            return pg.evaluate("""async (w) => {
+              const st = await (await fetch('/api/data')).json();
+              const l = st.data.listyZakupow.find(x => x.id === w[0]);
+              return (l.pozycje || []).find(x => x.id === w[1]) || null; }""", [idl, idp])
+
+        w = odhacz({'lista': 'lz1', 'pozycja': 'p1', 'zrobione': True})
+        check('właściciel odhacza', w['kod'] == 200 and w['j'].get('zrobione') is True, w)
+        check('i naprawdę zapisało się w bazie',
+              (pozycja('lz1', 'p1') or {}).get('zrobione') is True)
+
+        # Pracownik: to on chodzi po sklepie, więc odhacza — ale tylko tam, gdzie go
+        # wpuszczono. Osobę serwer dochodzi po adresie konta, bo tylko ten niesie sesja.
+        check('pracownik odhacza na liście z nim współdzielonej',
+              odhacz({'lista': 'lz1', 'pozycja': 'p2', 'zrobione': True},
+                     strona=pgA)['kod'] == 200)
+        cudza = odhacz({'lista': 'lz2', 'pozycja': 'q1', 'zrobione': True}, strona=pgA)
+        check('ale nie na cudzej', cudza['kod'] == 403, cudza)
+        check('a podgląd nie odhacza nigdzie',
+              odhacz({'lista': 'lz1', 'pozycja': 'p1', 'zrobione': False},
+                     strona=pgV)['kod'] == 403)
+
+        # TU JEST SEDNO TEJ TRASY: ma ruszyć jedno pole i nic poza nim. Gdyby
+        # przepuszczała cokolwiek więcej, kucharz miałby przez nią zapis do bazy
+        # tylnymi drzwiami — a po to właśnie powstała, żeby go nie miał.
+        przemyt = odhacz({'lista': 'lz1', 'pozycja': 'p1', 'zrobione': False,
+                          'nazwa': 'PODMIENIONE', 'cena': 0.01, 'ilosc': 999,
+                          'zamknieta': True}, strona=pgA)
+        po = pozycja('lz1', 'p1')
+        check('trasa zmienia WYŁĄCZNIE „zrobione"',
+              przemyt['kod'] == 200 and po['zrobione'] is False
+              and po['nazwa'] == 'Łosoś' and po['cena'] == 89.9
+              and po['ilosc'] == 2, (przemyt, po))
+        check('i nie da się nią zamknąć listy', pg.evaluate("""async () => {
+          const st = await (await fetch('/api/data')).json();
+          return !st.data.listyZakupow.find(x => x.id === 'lz1').zamknieta; }"""))
+
+        check('nieznana lista to 404',
+              odhacz({'lista': 'nie-ma', 'pozycja': 'p1', 'zrobione': True})['kod'] == 404)
+        check('nieznana pozycja to 404',
+              odhacz({'lista': 'lz1', 'pozycja': 'nie-ma', 'zrobione': True})['kod'] == 404)
+        # Zamknięta lista jest zamknięta także dla tej trasy — inaczej „zamknięte"
+        # znaczyłoby tylko tyle, co kolor w interfejsie.
+        zamkn = odhacz({'lista': 'lz3', 'pozycja': 'r1', 'zrobione': True})
+        check('zamkniętej listy nie da się ruszyć', zamkn['kod'] == 409, zamkn)
+        check('bez listy albo pozycji to 400',
+              odhacz({'lista': 'lz1'})['kod'] == 400)
+
+        # Pozycje list niosą WŁASNE ceny, przepisane z faktur. Bez wycięcia kucharz
+        # zobaczyłby na liście dokładnie te liczby, które aplikacja chowa przed nim
+        # wszędzie indziej. Sama lista zostaje — to po nią idzie do sklepu.
+        pracownikowi = pgA.evaluate("""async () => {
+          const st = await (await fetch('/api/data')).json();
+          const l = (st.data.listyZakupow || []).find(x => x.id === 'lz1');
+          const p = (l.pozycje || [])[0];
+          return {limited: st.limited, list: (st.data.listyZakupow || []).length,
+                  nazwa: p.nazwa, ilosc: p.ilosc, maCene: 'cena' in p, maVat: 'vat' in p,
+                  tekst: JSON.stringify(st.data.listyZakupow)}; }""")
+        check('pracownik dostaje listy bez cen i bez stawek',
+              pracownikowi['limited'] is True and pracownikowi['list'] == 3
+              and pracownikowi['maCene'] is False and pracownikowi['maVat'] is False,
+              pracownikowi)
+        check('ale z nazwami i ilościami — bez nich nie ma po co iść do sklepu',
+              pracownikowi['nazwa'] == 'Łosoś' and pracownikowi['ilosc'] == 2,
+              pracownikowi)
+        check('i ani jednej ceny nie da się z tego wyłuskać',
+              '89.9' not in pracownikowi['tekst'] and '12.4' not in pracownikowi['tekst'],
+              pracownikowi['tekst'][:200])
+        # Zarządowi ceny zostają — on je właśnie wpisał.
+        check('właściciel ceny widzi', pg.evaluate("""async () => {
+          const st = await (await fetch('/api/data')).json();
+          const l = st.data.listyZakupow.find(x => x.id === 'lz1');
+          return l.pozycje[0].cena === 89.9; }"""))
+
+        ctxV.close()
+        # Sprzątamy po sobie: listy i osoby z tej sekcji nie mają prawa wejść
+        # w drogę następnym, a strona musi wyjść z aktualnym numerem wersji.
+        pg.evaluate("""async () => {
+          const st = await (await fetch('/api/data')).json();
+          st.data.listyZakupow = [];
+          await fetch('/api/data', {method:'PUT',
+            headers:{'Content-Type':'application/json'},
+            body: JSON.stringify({rev: st.rev, data: st.data})});
+          await SRV.pull();
+        }""")
+        pg.wait_for_timeout(400)
+
         print('\n== CU 2.0: ROZMOWA WPROST, BEZ n8n ==')
         # Administrator ma tu własne okno, bo granice są DWIE i leżą w różnych
         # miejscach: status zmienia (jak zapisuje bazę), ale klucza do cudzych
