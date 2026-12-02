@@ -45,8 +45,8 @@ Nigdy nie zapisuj pliku „w ciemno". Jeśli wzorzec nie pasuje dokładnie raz �
 
 | Skrypt | Co sprawdza | Czas |
 |---|---|---|
-| `test-offline.py` | 1552 asercji, Playwright, tryb offline | ~80 s |
-| `test-serwer.py` | 486 asercji, end-to-end trybu serwerowego, wszystkie trasy API | ~70 s |
+| `test-offline.py` | 1582 asercji, Playwright, tryb offline | ~80 s |
+| `test-serwer.py` | 502 asercji, end-to-end trybu serwerowego, wszystkie trasy API | ~70 s |
 | `test-aktualizacji.sh` | pełny cykl samoaktualizacji na prawdziwym repo git | dłużej |
 
 Do iterowania nad jedną rzeczą: `test-offline.py --do NAZWA_SEKCJI` (≈6 s).
@@ -61,6 +61,19 @@ Do iterowania nad jedną rzeczą: `test-offline.py --do NAZWA_SEKCJI` (≈6 s).
   serwer nie oddaje klucza ani w kawałku, więc puste pole znaczy „nie zmieniam",
   a nie „kasuję" (inaczej każda poprawka id firmy wyrzucałaby klucz). Plik `cu20.json`
   dostaje prawa 600 PRZED podmianą nazwy, nie po niej.
+- **Kafelek bez sufitu rozpycha cały rząd siatki, a sufitu nie da się wziąć
+  z wysokości sąsiada.** Komórki siatki rozciągają się do najwyższej w rzędzie, więc
+  karta obok ma zawsze dokładnie tyle, co my — rachunek wychodzi kołowy i przycina
+  do zera. Mierz TREŚĆ sąsiada (tu: miniaturę kalendarza), nie jego kartę. I pamiętaj,
+  że „obie karty są równej wysokości" nie dowodzi niczego: rosną zgodnie.
+- **`setTimeout(()=>this.pushNow(), 600)` rozwiązuje `pushNow` dopiero przy odpaleniu.**
+  Sekcja testu, która podstawia `SRV.pushNow` i przywraca go na końcu, zostawia zaległy
+  licznik wołający JUŻ PRZYWRÓCONY, prawdziwy zapis — przez `file://`. Raz na kilka
+  przebiegów sypie to błędem w konsoli, w miejscu niezwiązanym z przyczyną. Przed
+  przywróceniem: `clearTimeout(SRV.timer)`.
+- **Bezpośredni `PUT /api/data` w teście podbija `rev` za plecami strony.** Następna
+  sekcja zapisuje ze starym numerem, dostaje 409 i po cichu nie zakłada swoich danych —
+  a wywraca się dopiero ona, dziesięć asercji dalej. Po takim zapisie: `await SRV.pull()`.
 - **Cudza paleta jest gwarantowana na CUDZYCH tłach.** Barwy statusów z CU 2.0 trzymają
   4,5:1 u nich; na naszym tle ciemnym `#006300` spada do 2,3:1. Biorąc kolor z innego
   systemu, przelicz kontrast względem SWOICH teł — `czytelnyKolor()` podnosi jasność
