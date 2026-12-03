@@ -761,8 +761,13 @@ def migruj_role():
 
 
 def ilu_wlascicieli(users, pomin=None):
+    """Ilu AKTYWNYCH właścicieli zostaje, gdy pominąć jednego.
+
+    Wyłączony właściciel nie jest kimś, komu można przekazać konta — nie zaloguje
+    się. Liczenie go tutaj pozwoliłoby wyłączyć ostatniego czynnego właściciela
+    pod warunkiem, że ktoś wcześniej wyłączył innego, i zamknąć drzwi od środka."""
     return sum(1 for e, u in users.items()
-               if u.get('role') == 'owner' and e != pomin)
+               if u.get('role') == 'owner' and e != pomin and u.get('active') is not False)
 
 
 def make_token(email, role):
@@ -791,6 +796,12 @@ def read_token(token):
     users = read_json(USERS_F(), {})
     u = users.get(data['e'])
     if not u:
+        return None
+    # Konto nieaktywne traktujemy jak nieistniejące — i to tutaj, a nie dopiero
+    # przy logowaniu. Inaczej wyłączenie konta działałoby dopiero po wylogowaniu
+    # się tej osoby, czyli wtedy, kiedy sama zechce; a wyłącza się je zwykle
+    # właśnie dlatego, że ma przestać mieć dostęp TERAZ.
+    if u.get('active') is False:
         return None
     # rola zawsze z pliku, nie z ciasteczka — zmiana roli działa natychmiast
     return {'email': data['e'], 'role': u.get('role', 'viewer')}
@@ -1113,8 +1124,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(403, {'error': 'Kontami zarządza właściciel i administrator.'})
                 return
             users = read_json(USERS_F(), {})
+            # `active` brak w starych plikach kont znaczy „aktywne" — konta zakładane
+            # przed 1.116 nie miały tego pola i nie wolno ich uznać za wyłączone.
             lista = [{'email': e, 'role': v.get('role', 'viewer'),
-                       'created': v.get('created')}
+                       'created': v.get('created'),
+                       'active': v.get('active') is not False}
                      for e, v in sorted(users.items())]
             self._json(200, {'users': lista})
             return
@@ -1436,6 +1450,14 @@ class Handler(BaseHTTPRequestHandler):
             if not u or not check_pw(pw, u.get('pw', '')):
                 self._json(401, {'error': 'Nieprawidłowy e-mail lub hasło.'})
                 return
+            # Dopiero PO sprawdzeniu hasła mówimy, że konto jest wyłączone. Przed nim
+            # byłaby to odpowiedź na pytanie „czy ten adres u was istnieje", zadane
+            # przez kogoś, kto hasła nie zna. Po nim nie zdradza już niczego, a mówi
+            # wprost to, co właściciel musi usłyszeć, gdy kucharz dzwoni z pretensją.
+            if u.get('active') is False:
+                self._json(403, {'error': 'Konto jest nieaktywne — '
+                                          'odezwij się do właściciela.'})
+                return
             tok = make_token(email, u.get('role', 'viewer'))
             self._json(200, {'user': {'email': email, 'role': u.get('role', 'viewer')}},
                        extra=[self._cookie(tok, SESSION_DAYS)])
@@ -1461,6 +1483,10 @@ class Handler(BaseHTTPRequestHandler):
             rola = b.get('role')
             if rola is not None and rola not in ROLES:
                 self._json(400, {'error': 'Nieznana rola.'})
+                return
+            aktywne = b.get('active')
+            if aktywne is not None and not isinstance(aktywne, bool):
+                self._json(400, {'error': 'Pole „active" musi być prawdą albo fałszem.'})
                 return
 
             with _lock:
@@ -1519,6 +1545,21 @@ class Handler(BaseHTTPRequestHandler):
                         self._json(400, {'error': 'To ostatni właściciel — nie ma komu przekazać kont.'})
                         return
                     users[email]['role'] = rola
+                if aktywne is not None and aktywne != (users[email].get('active') is not False):
+                    # Własnego konta nie wyłączamy: to zamknięcie drzwi od środka,
+                    # po którym nie ma już jak ich otworzyć z tej strony.
+                    if not aktywne and email == u['email']:
+                        self._json(400, {'error': 'Nie da się wyłączyć własnego konta.'})
+                        return
+                    if not aktywne and chroniony(u, email):
+                        self._json(403, {'error': 'Konta właściciela nie da się wyłączyć.'})
+                        return
+                    if (not aktywne and users[email].get('role') == 'owner'
+                            and ilu_wlascicieli(users, email) == 0):
+                        self._json(400, {'error': 'To ostatni właściciel — '
+                                                  'musi zostać ktoś, kto zarządza kontami.'})
+                        return
+                    users[email]['active'] = bool(aktywne)
                 zapisz_uzytkownikow(users)
             self._json(200, {'ok': True})
             return
