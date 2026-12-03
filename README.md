@@ -408,6 +408,31 @@ i liczba wystarczą, a zaoszczędzony wiersz to na telefonie realna różnica.
 
 ### Listy zakupów
 
+**Dwa ekrany, nie jeden** (1.118.0). Pierwsza wersja trzymała spis list i pozycje otwartej
+listy na jednym ekranie, jedna karta pod drugą — i na telefonie na pozycje, czyli na jedyną
+rzecz, po którą się tu wchodzi, zostawała niecała połowa ekranu. Dziś **„Zakupy" to sam
+spis**, a klik w wiersz prowadzi na **ekran jednej listy**: sześć pozycji widać od razu
+zamiast dwóch.
+
+- Wiersz spisu niesie nazwę, dostawcę, kto robi, wartość brutto i **liczbę pozycji łamaną
+  przez liczbę do kupienia** (`10/8`). Na końcu wiersza stoi `›` — ten sam znak, którym
+  w całej aplikacji oznaczony jest odnośnik, żeby było widać, że wiersz prowadzi dalej,
+  a nie rozwija się w miejscu.
+- Na ekranie listy jej nazwa jest **tytułem ekranu**, a ustawienia schowały się pod
+  **znak suwaków w prawym rogu** — ten sam, co Ustawienia w menu. Kołek zębaty był
+  rozważany i odrzucony: byłby drugim znakiem na to samo.
+- Panele „Pozycje / do kupienia" i „Wartość brutto" są w wersji **małej** i stoją paskiem
+  nad listą, dwie równe kolumny na każdej szerokości. Uwaga o tym, czego suma nie umiała
+  policzyć („w tym 1 po netto, 1 bez ceny"), stoi POD paskiem: w kafelku łamała się na
+  własny wiersz i podnosiła OBA kafelki, bo komórki siatki równają się do najwyższej.
+- **Napisu „wpisane ręcznie — bez ceny" przy pozycji nie ma.** Był najdłuższym napisem
+  na ekranie i powtarzał to, co widać obok: w kolumnie kwoty stoi kreska.
+- Wraca się **„wstecz"** — klawisza „Wróć" w aplikacji nie ma nigdzie. Adres to
+  `#dLista/lz1`, więc odświeżenie i wejście z historii trafiają w tę samą listę,
+  a wejście w listę, której już nie ma, odbija na spis.
+- Ekran jednej listy nie ma własnej zakładki w menu, więc świeci za niego **„Zakupy"**
+  (`navDla()`). Bez tego menu gasło całe.
+
 Lista odpowiada na jedno pytanie: **co kupić**. Nie jest rejestrem zakupów ani drugim
 food costem — ruch idzie w jedną stronę, z faktur na listę, i nic z niej nie wraca
 do historii cen ani do rachunku kosztów.
@@ -3124,7 +3149,7 @@ w `rysuj()`. Test na to jest w sekcji **GRAFIK: PORZĄDKI I ODPORNOŚĆ**.
 
 ```bash
 pip install playwright && playwright install chromium
-python3 test-offline.py        # 1596 asercji — silnik, widoki, wydruki, grafik, język wizualny  (~75 s)
+python3 test-offline.py        # 1621 asercji — silnik, widoki, wydruki, grafik, język wizualny  (~75 s)
 python3 test-serwer.py         # 518 asercji — logowanie, poziomy uprawnień, konflikty, PDF, zapisy  (~50 s)
 bash    test-aktualizacji.sh   #  28 asercji — pełny cykl aktualizacji i wycofania
 ```
