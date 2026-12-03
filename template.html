@@ -241,6 +241,9 @@ button.navgrp.zwin .ch{transform:rotate(-90deg)}
    filtrem, więc najazd na przycisk główny prawie nic nie zmieniał. */
 .btn.pri:hover{background:var(--marka-ciemna)}
 .btn.sm{padding:4px 9px;font-size:12px;border-radius:7px}
+/* Przycisk z samym znakiem: kwadratowy, bez napisu — nazwę niesie `aria-label`.
+   `line-height:0` zdejmuje luz, który tekstowy wiersz zostawia pod SVG. */
+.btn.ik{padding:7px;line-height:0}
 /* Etykieta w roli przycisku (wybór pliku) — ta sama geometria co `<button>`. */
 label.btn{display:inline-flex;align-items:center;cursor:pointer}
 .plikukryty{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
@@ -375,6 +378,20 @@ td .cellin:hover{border-color:var(--border);background:var(--plane)}
 /* Mniejszy wariant do podglądów. Wcześniej te same kafelki rysowały się stylami
    w locie (`padding:10px 12px;font-size:22px`), przez co „etykieta i wartość"
    miało w aplikacji cztery różne postacie. */
+/* Dwie równe kolumny NA KAŻDEJ szerokości: te dwa kafelki są paskiem nad listą
+   pozycji, a nie siatką — rozłożone na telefonie w dwa rzędy zabierałyby drugie
+   tyle miejsca pozycjom, o które w tym ekranie chodzi. `minmax(0,…)`, bo `1fr`
+   to `minmax(auto,1fr)` i kolumna rozpycha się pod najdłuższą kwotę. */
+.pasek-lz{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px}
+/* Nagłówek ekranu jednej listy: nazwa i kołek w jednym wierszu, podtytuł pod nimi.
+   `flex-basis:100%` łamie wiersz ZAWSZE, nie tylko wtedy, gdy podtytuł akurat się
+   nie mieści — a bez tego przycisk zjeżdżał poniżej podtytułu. */
+.lz-top h1{flex:1;min-width:0;overflow-wrap:anywhere}
+.lz-top .sub{flex-basis:100%}
+/* Uwaga o pozycjach, których suma nie umiała policzyć. Pod paskiem, nie w kafelku:
+   w kafelku łamała się na własny wiersz i podnosiła OBA kafelki (komórki siatki
+   równają się do najwyższej), czyli kosztowała dwa razy tyle, co tutaj. */
+.lz-uw{font-size:11px;color:var(--muted);margin:6px 2px 0}
 .tile.sm{padding:8px 12px}
 .tile.sm .val{font-size:var(--t-6);margin-top:2px}
 
@@ -776,8 +793,12 @@ button.slot:not(.pusty):hover{border-color:var(--axis)}
   text-align:left}
 .lz:first-of-type{border-top:0}
 .lz:hover .lz-nazwa{color:var(--marka)}
-.lz.wybr{outline:var(--ramka-wybor);outline-offset:-1px;border-radius:var(--r-1);
-  padding-left:8px;padding-right:8px}
+/* Wiersz prowadzi na ekran tej listy, więc dostaje ten sam znak, co każdy odnośnik
+   w aplikacji — `›` z reguły `a:not(.card)::after`. Tamtej reguły nie złapie, bo
+   wiersz jest przyciskiem, nie odnośnikiem: klikalny jest cały rząd, a nie napis
+   w jego środku. Zmieniając znak odnośnika, zmień go w OBU miejscach. */
+.lz::after{content:'›';color:var(--muted);font-weight:var(--w-2);font-size:17px;
+  line-height:1;flex:none;align-self:center}
 .lz-gl{flex:1;min-width:0;display:block}
 .lz-nazwa{display:block;font-weight:var(--w-2);font-size:15px}
 .lz-pod{display:block;color:var(--muted);font-size:12px;margin-top:2px}
@@ -3647,6 +3668,7 @@ function stanWidoku(){
   if(k && SEL[k]) s.id = SEL[k];
   if(VIEW === 'dSklad' && PODGLAD){ s.typ = PODGLAD.typ; s.id = PODGLAD.id; }
   if(VIEW === 'driver' && KIER) s.id = KIER;
+  if(VIEW === 'dLista' && LISTA_OTW) s.id = LISTA_OTW;
   if(VIEW === 'graf') s.tryb = GRAF.tryb;
   if(EKRANY_DNIA.has(VIEW) && DAY) s.dzien = DAY;
   return s;
@@ -3694,6 +3716,7 @@ function przywrocStan(s){
       const k = SEL_KEY[s.v];
       if(k) SEL[k] = s.id || null;
       if(s.v === 'driver') KIER = s.id || null;
+      if(s.v === 'dLista') LISTA_OTW = s.id || null;
       if(s.v === 'graf' && s.tryb) GRAF.tryb = s.tryb;
     }
     document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('on', b.dataset.v===VIEW));
@@ -3747,12 +3770,19 @@ window.addEventListener('popstate', e=>{
   if(!otwarta && s.warstwa && s.v === VIEW) return;
   przywrocStan(s);
 });
+/** Która zakładka menu ma świecić, gdy stoimy na ekranie PODRZĘDNYM.
+
+    Ekran jednej listy nie ma własnej zakładki — należy do „Zakupów" i tam się z niego
+    wraca. Bez tego menu gaśnie całe i na ekranie, na którym człowiek spędza najwięcej
+    czasu, nic nie mówi, gdzie jest. */
+function navDla(v){ return v === 'dLista' ? 'dListy' : v; }
+
 function go(v, id){
   const klucz = SEL_KEY[v];
   const bylTen = VIEW===v;
   VIEW=v;
   if(klucz) SEL[klucz] = id || null;
-  document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('on', b.dataset.v===v));
+  document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('on', b.dataset.v===navDla(v)));
   odslonGrupeAktywnej();
   odswiezDolnyPasek();
   // Wpis do historii POWSTAJE PRZED przerysowaniem. Odwrotna kolejność kasowała
@@ -4359,7 +4389,7 @@ function rysuj(){
     if(!EKRANY_BEZ_CEN.has(VIEW)) VIEW = 'dHome';
   }
   // podświetlenie w menu musi nadążyć za podmianą widoku zrobioną tutaj, a nie w go()
-  document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('on', b.dataset.v===VIEW));
+  document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('on', b.dataset.v===navDla(VIEW)));
   if(!DAY) DAY = todayISO();
   // ekrany dnia i grafik idą w luźniejszej gęstości — patrz reguła `.main.dzien`
   m.classList.toggle('dzien', EKRANY_DNIA.has(VIEW));
@@ -4367,7 +4397,7 @@ function rysuj(){
                   graf:vGrafik, grafSzab:vGrafikSzablon,
                   load:vLoad, hist:vHist, sim:vSim, users:vUsers, set:vSet, fin:vFinanse,
                   rejestr:vRejestr, sprzedaz:vSprzedaz, dSprzedaz:vSprzedazDnia,
-                  dFaktury:vFaktury, dListy:vListy, zakupy:vZakupy,
+                  dFaktury:vFaktury, dListy:vListy, dLista:vLista, zakupy:vZakupy,
                   dHome:vPulpit, dSklad:vSklad, dPrep:vDzienPrzygotowanie, dRolki:vDzienRolki, dZest:vDzienZestawy,
                   dPack:vDzienPakowanie, driver:vKierowca, stock:vZasoby})[VIEW]();
   (POST[VIEW]||[]).forEach(f=>f());
@@ -4418,7 +4448,7 @@ function rysuj(){
 }
 /* Ekrany, na których nie ma ani jednej złotówki — to wszystko, co widzą poziomy 3 i 4. */
 const EKRANY_BEZ_CEN = new Set(['dHome', 'graf', 'dPrep', 'dRolki', 'dZest', 'dPack',
-                                'driver', 'stock', 'dSklad', 'dListy']);
+                                'driver', 'stock', 'dSklad', 'dListy', 'dLista']);
 const POST={};
 function after(v,fn){ (POST[v]=POST[v]||[]).push(fn); }
 /*PART2*/
