@@ -9624,21 +9624,31 @@ async function wczytajSprzedazPulpit(){
 function sumySprzedazyPulpit(){
   const koniec = DAY || todayISO();
   const wczoraj = przesunISO(koniec, -1);
+  /* Okna 7 i 30 dni kończą się NA WCZORAJ, nie na dniu z paska. Dzień bieżący jest
+     niepełny — automaty sprzedają do wieczora — więc wliczony do sumy ciągnął ją
+     w dół i „ostatnie 7 dni" znaczyło co innego o ósmej rano niż o dwudziestej.
+     Te okna są od porównywania, a porównuje się dni zamknięte. Sam dzień stoi
+     wielką liczbą nad kreską i tam niepełny być może, bo niczego nie udaje. */
+  const d7od = przesunISO(wczoraj, -6), d30od = przesunISO(wczoraj, -29);
   const razem = {dzien: 0, poprz: 0, d7: 0, d30: 0};
   Object.keys(SPRZ_PUL || {}).forEach(k=>{
     const w = SPRZ_PUL[k];
     if(!w || !w.czas) return;
     const iso = isoSprzedazy(w.czas), kwota = w.kwota || 0;
-    if(iso > koniec || iso < przesunISO(koniec, -29)) return;
+    if(iso > koniec || iso < d30od) return;
+    if(iso === koniec) razem.dzien += kwota;
+    if(iso === wczoraj) razem.poprz += kwota;
+    if(iso > wczoraj) return;            // dziś nie wchodzi do żadnego z okien
     /* Sprzedaż bez rozpoznanego automatu liczy się w KAŻDYM oknie tak samo jak reszta:
        okna mówią, ile utargował LOKAL, a nie ile utargowały rozpoznane automaty. */
     razem.d30 += kwota;
-    if(iso > przesunISO(koniec, -7)) razem.d7 += kwota;
-    if(iso === koniec) razem.dzien += kwota;
-    if(iso === wczoraj) razem.poprz += kwota;
+    if(iso >= d7od) razem.d7 += kwota;
   });
-  return {koniec, wczoraj, razem};
+  return {koniec, wczoraj, d7od, d30od, razem};
 }
+
+/* Etykieta „7 dni" nie mówi, czy dzień bieżący jest w środku. Daty mówią. */
+function okresOkna(od, doo){ return 'od ' + dataKrotko(od) + ' do ' + dataKrotko(doo); }
 
 /** Ten sam zakres, co kafelek, ale rozłożony NA DNI: wiersz na dzień, kolumna
     na automat. Dni liczymy wszystkie po kolei, także te bez sprzedaży — dziura
@@ -9649,7 +9659,12 @@ function sumySprzedazyPulpit(){
     jest miesięczny i pierwszego dnia miesiąca pokazuje jeden wiersz — tutaj,
     na ekranie, który ma odpowiadać „ile ostatnio schodzi", to za mało. */
 function dniSprzedazyPulpitu(){
-  const koniec = DAY || todayISO();
+  /* To samo okno, co suma „30 dni" na kafelku — kończy się na dniu POPRZEDNIM.
+     Tabela stoi na tym samym ekranie co kafelek i podsumowuje się w stopce: gdyby
+     liczyła o dzień więcej, dwie liczby pod tą samą nazwą różniłyby się o utarg
+     dnia bieżącego i nie dałoby się poznać, która kłamie. Dzień bieżący jest
+     na tym ekranie osobnym kafelkiem, więc nie przepada. */
+  const koniec = przesunISO(DAY || todayISO(), -1);
   const start = przesunISO(koniec, -29);
   const wg = {};
   Object.keys(SPRZ_PUL || {}).forEach(k=>{
@@ -9969,6 +9984,7 @@ function kartaSprzedazyPulpitu(){
   // wielka liczba nie jest wtedy o dzisiaj i trzeba powiedzieć, o którym dniu mówi.
   const nazwaDnia = s.koniec === todayISO() ? 'dziś' : dataKrotko(s.koniec);
   const nazwaPoprz = s.koniec === todayISO() ? 'wczoraj' : dataKrotko(s.wczoraj);
+  const okresD7 = okresOkna(s.d7od, s.wczoraj), okresD30 = okresOkna(s.d30od, s.wczoraj);
   return `<a class="card" id="pulSprzedaz" href="#" data-go="dSprzedaz" title="utarg automatów">
     <div class="row" style="justify-content:space-between;align-items:flex-start">
       <div><b style="font-size:15px">Sprzedaż</b>
@@ -9980,9 +9996,9 @@ function kartaSprzedazyPulpitu(){
     <div class="okna">
       <div><span class="lab">${esc(nazwaPoprz)}</span>
         <span class="kw num">${zlPul(s.razem.poprz)}</span></div>
-      <div><span class="lab">7 dni</span>
+      <div title="${esc(okresD7)}"><span class="lab">7 dni</span>
         <span class="kw num">${zlPul(s.razem.d7)}</span></div>
-      <div><span class="lab">30 dni</span>
+      <div title="${esc(okresD30)}"><span class="lab">30 dni</span>
         <span class="kw num">${zlPul(s.razem.d30)}</span></div>
     </div>
   </a>`;
@@ -10067,16 +10083,31 @@ function pozycjeDostawcy(ingId, nip){
   return zakGrupy().filter(g => g.dop && g.dop.ing === ingId && g.nipy[nip] !== undefined);
 }
 
-/** Nazwy dostawców, u których cokolwiek kupowaliśmy — do wyboru przy liście. */
+/** Dostawcy, u których naprawdę coś kupujemy.
+
+    Biorą się z FAKTUR (`zakDostawcy()`), a nie z `DB.zakupy.dostawcy`. Ta druga mapa
+    wygląda na rejestr dostawców i nim NIE JEST: zapisuje się ją wyłącznie w oknie
+    „Pomijaj", żeby pominięty dostawca miał czytelną nazwę w tabeli wtedy, gdy jego
+    faktury przestają już wchodzić do bazy. Lista zbudowana z niej zawierała dokładnie
+    tych, u których nic się nie kupuje — bez MAKRO i bez Kuchni Świata.
+
+    Pominiętych tu nie ma: pomija się dostawców, których faktury świadomie trzymamy
+    poza bazą składników (serwis auta, telefon). Lista zakupów do takiego dostawcy
+    nie ma po co prowadzić. */
 function dostawcyDoListy(){
-  const d = DB.zakupy.dostawcy || {};
-  return Object.keys(d).map(nip => ({v: nip, l: d[nip].nazwa || nip}))
+  return zakDostawcy().filter(d => d.nip && !d.pomijany)
+    .map(d => ({v: d.nip, l: d.nazwa || d.nip}))
     .sort((a, b) => a.l.localeCompare(b.l, 'pl'));
 }
 
-function nazwaDostawcy(nip){
-  if(!nip) return '';
-  return (DB.zakupy.dostawcy[nip] || {}).nazwa || nip;
+/** Nazwa dostawcy listy. Czytamy ją PRZEDE WSZYSTKIM z samej listy, bo tylko tam
+    jest zawsze: pozycje faktur dociąga wyłącznie zarząd, więc kucharz — ten, który
+    z tą listą idzie do sklepu — zobaczyłby goły NIP. */
+function nazwaDostawcyListy(l){
+  if(!l || !l.nip) return '';
+  if(l.dostawca) return l.dostawca;
+  const d = zakDostawcy().find(x => x.nip === l.nip);
+  return (d && d.nazwa) || (DB.zakupy.dostawcy[l.nip] || {}).nazwa || l.nip;
 }
 
 function nazwaOsoby(id){
@@ -10157,8 +10188,11 @@ function dopasujKafelekZakupow(){
 
 function vListy(){
   if(!maListy()){ VIEW = 'dHome'; return vDash(); }
-  // Pozycje fakturowe są potrzebne dopiero wtedy, gdy któraś lista ma dostawcę.
-  if(SRV.on && !ZAK && (DB.listyZakupow || []).some(l => l.nip)){
+  // Pozycje fakturowe są potrzebne OD RAZU, a nie dopiero wtedy, gdy któraś lista
+  // ma już dostawcę: to z nich bierze się lista dostawców do wyboru. Przy warunku
+  // „gdy któraś lista ma nip" wybór był pusty, dopóki ktoś nie wskazał dostawcy —
+  // czyli nigdy, bo nie było z czego wskazać.
+  if(SRV.on && !ZAK){
     after('dListy', async ()=>{ await wczytajZakupy(); render(); });
   }
   after('dListy', podepnijListy);
@@ -10173,7 +10207,7 @@ function vListy(){
   const wiersz = l => {
     const w = wartoscListy(l);
     const zrobione = (l.pozycje || []).filter(p => p.zrobione).length;
-    const opis = [l.nip ? esc(nazwaDostawcy(l.nip)) : 'bez dostawcy',
+    const opis = [l.nip ? esc(nazwaDostawcyListy(l)) : 'bez dostawcy',
                   l.osoba ? 'robi ' + esc(nazwaOsoby(l.osoba)) : 'nieprzypisana',
                   l.zamknieta ? 'zamknięta' : null].filter(Boolean).join(' · ');
     return `<button class="lz${l.zamknieta ? ' zamkn' : ''}${
@@ -10213,7 +10247,7 @@ function kartaListy(l){
     <div class="row" style="justify-content:space-between;align-items:flex-start;margin-bottom:2px">
       <div><h2 style="margin:0">${esc(l.nazwa || 'Bez nazwy')}</h2>
         <div class="hint" style="margin:2px 0 0">${
-          l.nip ? esc(nazwaDostawcy(l.nip)) : 'bez dostawcy'}${
+          l.nip ? esc(nazwaDostawcyListy(l)) : 'bez dostawcy'}${
           l.osoba ? ' · robi ' + esc(nazwaOsoby(l.osoba)) : ''}</div></div>
       ${canEdit() ? '<button class="btn" id="lzUstaw">Ustawienia listy</button>' : ''}
     </div>
@@ -10404,7 +10438,7 @@ function oknoWyboruPozycji(idL, ing, grupy){
   }).join('');
   openDlg(esc(ing.name) + ' — która pozycja?',
     `<div class="hint" style="margin-bottom:10px">U dostawcy
-       <b>${esc(nazwaDostawcy(listaPoId(idL).nip))}</b> ten składnik kupowaliście pod
+       <b>${esc(nazwaDostawcyListy(listaPoId(idL)))}</b> ten składnik kupowaliście pod
        ${mnoga(grupy.length, 'jedną nazwą', 'kilkoma nazwami', 'kilkoma nazwami')}.
        Wybierz tę, o którą chodzi — nazwa, opakowanie i cena wejdą na listę.</div>
      <div class="wyblista">${wiersze}</div>
@@ -10471,7 +10505,12 @@ function oknoPozycji(idL, idP){
 function oknoUstawienListy(idL){
   const l = listaPoId(idL);
   if(!l || !canEdit()) return;
-  const osoby = (DB.staff || []).filter(o => !o.archived);
+  // Wyłączona osoba znika z WYBORU, ale zostaje tam, gdzie już stoi — inaczej okno
+  // odbudowałoby tablicę z widocznych pól i po cichu zdjęło ją z listy przy pierwszym
+  // zapisie. To ten sam wzorzec, co przy archiwalnych składnikach: `!archived || w użyciu`.
+  const udo = l.udostepniona || [];
+  const osoby = (DB.staff || []).filter(o => !o.archived || udo.indexOf(o.id) >= 0
+                                             || o.id === l.osoba);
   openDlg('Ustawienia listy', `
     <label class="f">Nazwa</label>
     <input id="luNazwa" type="text" value="${esc(l.nazwa || '')}">
@@ -10490,7 +10529,8 @@ function oknoUstawienListy(idL){
         (l.udostepniona || []).indexOf(o.id) >= 0 ? ' wyb-on' : ''}">
       <input type="checkbox" data-udo="${esc(o.id)}" ${
         (l.udostepniona || []).indexOf(o.id) >= 0 ? 'checked' : ''}>${
-        esc(o.name || o.email || '—')}</label>`).join('')
+        esc(o.name || o.email || '—')}${
+        o.archived ? ' <span class="tag">nieaktywna</span>' : ''}</label>`).join('')
       || '<div class="hint">Nie ma jeszcze żadnych osób.</div>'}</div>
     <div class="alert warn" style="margin-top:10px"><div class="ic">!</div><div class="txt">
       Współdzielenie porządkuje, a nie ukrywa. Osoba spoza listy nie zobaczy jej
@@ -10510,6 +10550,10 @@ function oknoUstawienListy(idL){
      {label: 'Zapisz', cls: 'pri', fn: () => {
         l.nazwa = val('luNazwa') || 'Bez nazwy';
         l.nip = val('luNip');
+        // Nazwę przepisujemy przy zapisie, a nie dochodzimy jej przy każdym rysowaniu:
+        // pozycje faktur widzi tylko zarząd, a listę czyta także kucharz.
+        const wyb = dostawcyDoListy().find(d => d.v === l.nip);
+        l.dostawca = wyb ? wyb.l : (l.nip ? nazwaDostawcyListy(l) : '');
         l.osoba = val('luOsoba');
         l.udostepniona = [...document.querySelectorAll('#dlgBody [data-udo]')]
           .filter(c => c.checked).map(c => c.dataset.udo);
@@ -10519,7 +10563,8 @@ function oknoUstawienListy(idL){
      {label: 'Anuluj'}],
     () => {
       fillCombo('luNip', dostawcyDoListy(), l.nip || '', null, {puste: true});
-      fillCombo('luOsoba', osoby.map(o => ({v: o.id, l: o.name || o.email || '—'})),
+      fillCombo('luOsoba', osoby.map(o => ({v: o.id,
+                  l: (o.name || o.email || '—') + (o.archived ? ' (nieaktywna)' : '')})),
                 l.osoba || '', null, {puste: true});
       document.querySelectorAll('#dlgBody [data-udo]').forEach(c =>
         c.addEventListener('change', () =>
@@ -10549,6 +10594,7 @@ function vSprzedazDnia(){
   const dzis = todayISO();
   const nazwaDnia = s.koniec === dzis ? 'dziś' : dataKrotko(s.koniec);
   const nazwaPoprz = s.koniec === dzis ? 'wczoraj' : dataKrotko(s.wczoraj);
+  const okresD7 = okresOkna(s.d7od, s.wczoraj), okresD30 = okresOkna(s.d30od, s.wczoraj);
   return ramka(`${SPRZ_PUL_BLAD ? `<div class="banner">${esc(SPRZ_PUL_BLAD)}</div>` : ''}
   <div class="card">
     <div class="tiles">
@@ -10556,9 +10602,9 @@ function vSprzedazDnia(){
         <div class="val num">${zlPul(s.razem.dzien)}</div></div>
       <div class="tile"><div class="lab">${esc(nazwaPoprz)}</div>
         <div class="val num">${zlPul(s.razem.poprz)}</div></div>
-      <div class="tile"><div class="lab">7 dni</div>
+      <div class="tile" title="${esc(okresD7)}"><div class="lab">7 dni</div>
         <div class="val num">${zlPul(s.razem.d7)}</div></div>
-      <div class="tile"><div class="lab">30 dni</div>
+      <div class="tile" title="${esc(okresD30)}"><div class="lab">30 dni</div>
         <div class="val num">${zlPul(s.razem.d30)}</div></div>
     </div>
   </div>
@@ -10577,14 +10623,16 @@ function vSprzedazDnia(){
     bo po trzecim wierszu nie wiadomo już, która kolumna jest czyja. */
 function kartaDniPoAutomatach(){
   const dni = dniSprzedazyPulpitu();
+  const okres = okresOkna(dni[dni.length - 1].iso, dni[0].iso);
   const maszyny = active(DB.machines);
   const jestNier = dni.some(d=>d.nier > 0);
   const kwota = v => v ? zl(v) : '<span class="mut">—</span>';
   return `<div class="card" style="margin-top:12px">
     <h2 style="margin:0 0 4px">Sprzedaż dnia po automatach</h2>
-    <div class="hint" style="margin-bottom:10px">Ostatnie 30 dni, od najnowszego.
-      Dni bez sprzedaży zostają w tabeli — pusty wiersz mówi, że tego dnia nie zeszło
-      nic, a brak wiersza nie mówi nic.</div>
+    <div class="hint" style="margin-bottom:10px">Trzydzieści dni zamkniętych,
+      od najnowszego: ${esc(okres)}. Dnia bieżącego tu nie ma — jest niepełny
+      i psułby porównanie. Dni bez sprzedaży zostają w tabeli — pusty wiersz mówi,
+      że tego dnia nie zeszło nic, a brak wiersza nie mówi nic.</div>
     <div class="tw przyklej wysoka"><table data-tbl="pulDni" data-no-sort-now>
       <thead><tr><th>Dzień</th>
       ${maszyny.map(m=>`<th class="r" title="${esc(m.name)}">${esc(m.code || m.name)}</th>`).join('')}
@@ -12241,9 +12289,12 @@ function vUsers(){
     const cls = ROLE_CLS[u.role] || '';
     const os = osobaZMaila(u.email, false);
     const g = os ? godzinyOsoby(os.id, ym) : {wgrafiku:0, zmian:0};
-    return `<tr>
+    // Wyłączone konto przygaszamy tak samo, jak archiwalny składnik czy zestaw —
+    // to ta sama konwencja i ten sam znacznik, więc nie trzeba się jej uczyć drugi raz.
+    return `<tr class="${u.active === false ? 'arch' : ''}">
       <td>${os && os.name ? '<b>'+esc(os.name)+'</b>'
-              : '<span class="mut" title="Konto bez wpisu w grafiku">—</span>'}</td>
+              : '<span class="mut" title="Konto bez wpisu w grafiku">—</span>'}${
+        u.active === false ? ' <span class="tag">nieaktywne</span>' : ''}</td>
       <td>${os ? skrotHtml(os) : '<span class="mut">—</span>'}</td>
       <td>${esc(u.email)}${me?' <span class="tag" style="margin-left:6px">to Ty</span>':''}</td>
       <td><span class="tag ${cls}">${esc(ROLE_PL[u.role]||u.role)}</span></td>
@@ -12313,6 +12364,17 @@ function editUser(email){
         Hasło zapisujemy wyłącznie w postaci zaszyfrowanej — nie da się go później odczytać,
         można je tylko ustawić na nowo.
       </div>
+      ${u ? `<div style="grid-column:1/-1">
+        <label class="f">Stan konta</label>
+        <label class="osoba-chk${u.active === false ? '' : ' wyb-on'}" id="uAktywneBox">
+          <input type="checkbox" id="uAktywne" ${u.active === false ? '' : 'checked'}
+            ${me ? 'disabled' : ''}>Konto aktywne</label>
+        <div class="small mut" style="margin-top:6px">${me
+          ? 'Własnego konta nie da się wyłączyć.'
+          : `Wyłączone konto <b>nie zaloguje się</b> i znika z obsady grafiku oraz
+             z wyboru „kto widzi listę". <b>Zostaje tam, gdzie już stoi</b> — wpisane
+             zmiany i listy nie zmieniają się ani o godzinę.`}</div>
+      </div>` : ''}
       ${u && !me ? `<div style="grid-column:1/-1"><div class="ryzyko">
         <div class="txt"><b>Usunięcie konta</b>
           <div class="hint">Ta osoba straci dostęp natychmiast. Dane lokalu i jej godziny
@@ -12375,6 +12437,9 @@ function editUser(email){
     </div>`,
     [{label:'Anuluj'},
      {label:'Zapisz', cls:'pri', fn:async ()=>{
+       // Nowe konto zakłada się zawsze jako aktywne — przełącznika wtedy nie ma.
+       const aktywneTeraz = () => { const c = document.getElementById('uAktywne');
+                                    return c ? !!c.checked : true; };
        const em = (u ? u.email : val('uMail').trim().toLowerCase());
        const pw = val('uPass');
        const role = val('uRole');
@@ -12383,6 +12448,7 @@ function editUser(email){
        if(u && pw && pw.length < 8){ alert('Hasło musi mieć co najmniej 8 znaków.'); return false; }
        const err = u
          ? await userApi('/api/users/update', {email:em, role: me?undefined:role,
+             active: me ? undefined : aktywneTeraz(),
                                               password: pw||undefined})
          : await userApi('/api/users', {email:em, role, password:pw});
        if(err){ alert(err); return; }
@@ -12403,6 +12469,12 @@ function editUser(email){
          o.znak = znak || null;                 // puste = licz z pierwszej litery skrótu
          o.color = kolorV || null;
          o.textColor = tuszV || null;           // puste = „auto", czyli jak dotąd
+         // Wyłączone konto = osoba w archiwum. To jedno i to samo „nieaktywny",
+         // tylko zapisane po dwóch stronach: konto rządzi logowaniem, a osoba
+         // widocznością przy obsadzaniu grafiku i przy nadawaniu dostępu do list.
+         // `active()` w aplikacji filtruje właśnie po `archived`, więc wystarczy
+         // je ustawić — nigdzie nie trzeba dopisywać drugiego warunku.
+         if(!me) o.archived = !aktywneTeraz();
          save();
        }
        await loadUsers(); render();
@@ -12410,6 +12482,9 @@ function editUser(email){
     ()=>{
       const sel = document.getElementById('uRole'), opis = document.getElementById('uOpisRoli');
       if(sel && opis) sel.addEventListener('change',()=>{ opis.textContent = ROLE_DESC[sel.value]||''; });
+      const akt = document.getElementById('uAktywne');
+      if(akt) akt.addEventListener('change', ()=>document.getElementById('uAktywneBox')
+        .classList.toggle('wyb-on', akt.checked));
 
       /* Podgląd, a nie wyobraźnia: próbka koloru to kwadrat, a plakietka to napis na
          kolorze — dopiero na niej widać, czy skrót się czyta. Pokazujemy WSZYSTKIE trzy
