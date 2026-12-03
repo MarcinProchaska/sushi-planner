@@ -3946,12 +3946,13 @@ with sync_playwright() as p:
       const wpis = (iso, kwota, maszyna) => ({czas: sek(iso, '10:00'), kwota, maszyna});
       SPRZ_PUL = {
         a: wpis(dzis, 100, mid),
+        g: wpis(dzis, 7, null),                         // sprzedaż bez rozpoznanego automatu
         b: wpis(przesunISO(dzis, -1), 10, mid),
-        c: wpis(przesunISO(dzis, -6), 1, mid),          // ostatni dzień okna „7 dni"
-        d: wpis(przesunISO(dzis, -7), 1000, mid),       // już poza nim
-        e: wpis(przesunISO(dzis, -29), 10000, mid),     // ostatni dzień okna „30 dni"
-        f: wpis(przesunISO(dzis, -30), 500000, mid),    // już poza nim
-        g: wpis(dzis, 7, null)                          // sprzedaż bez rozpoznanego automatu
+        h: wpis(przesunISO(dzis, -1), 3, null),
+        c: wpis(przesunISO(dzis, -7), 1, mid),          // ostatni dzień okna „7 dni"
+        d: wpis(przesunISO(dzis, -8), 1000, mid),       // już poza nim
+        e: wpis(przesunISO(dzis, -30), 10000, mid),     // ostatni dzień okna „30 dni"
+        f: wpis(przesunISO(dzis, -31), 500000, mid)     // już poza nim
       };
       DAY = dzis;
       const s = sumySprzedazyPulpit();
@@ -3967,20 +3968,26 @@ with sync_playwright() as p:
               poAutomatach, nier, suma: poAutomatach + nier,
               koniec: s.koniec, przesuniety: wczorajszy.razem.dzien}; }""")
     check('dzień to dokładnie ten dzień', rach['dzien'] == 107, rach)
-    check('a poprzedni — poprzedni', rach['poprz'] == 10, rach)
+    check('a poprzedni — poprzedni', rach['poprz'] == 13, rach)
     # Granice okien to jedyne miejsce, w którym takie liczenie potrafi się pomylić,
     # więc na każdej z nich stoi wpis po obu stronach.
-    check('okno 7 dni bierze siedem dni z dniem z paska włącznie', rach['d7'] == 118, rach)
-    check('okno 30 dni sięga 29 dni wstecz i ani dnia dalej', rach['d30'] == 11118, rach)
+    check('okno 7 dni kończy się na dniu poprzednim i bierze siedem dni',
+          rach['d7'] == 14, rach)
+    check('okno 30 dni sięga 30 dni wstecz i ani dnia dalej', rach['d30'] == 11014, rach)
+    # SEDNO poprawki: dzień bieżący jest niepełny — automaty sprzedają do wieczora —
+    # więc wliczony do okna ciągnął je w dół i „ostatnie 7 dni" znaczyło o ósmej rano
+    # co innego niż o dwudziestej. Utarg dnia stoi obok, osobno.
+    check('utarg dnia z paska nie wchodzi ani do jednego z okien',
+          rach['dzien'] == 107 and rach['d7'] == 14 and rach['d30'] == 11014, rach)
     # Okno mówi, ile utargował LOKAL — więc rozbicie na automaty plus to, czego
     # nie dało się przypisać, musi się do niego zsumować. Inaczej jedna z dwóch
     # liczb na ekranie kłamie, a nie wiadomo która.
     check('automaty i nierozpoznane sumują się do okna 30 dni',
           rach['suma'] == rach['d30'], rach)
     check('sprzedaż bez automatu nie wypada z okien',
-          rach['nier'] == 7 and rach['poAutomatach'] == 11111, rach)
+          rach['nier'] == 3 and rach['poAutomatach'] == 11011, rach)
     # Pulpit cały jest o dniu z paska; kafelek nie ma powodu mówić o czym innym.
-    check('okna liczą się od dnia z paska, nie od dzisiaj', rach['przesuniety'] == 10, rach)
+    check('okna liczą się od dnia z paska, nie od dzisiaj', rach['przesuniety'] == 13, rach)
 
     # --- ten sam zakres rozłożony na dni ---
     # Raport w Analizach jest miesięczny i pierwszego dnia miesiąca pokazuje jeden wiersz.
@@ -3989,19 +3996,21 @@ with sync_playwright() as p:
       const zapas = {s: SPRZ_PUL, k: SPRZ_PUL_KLUCZ, d: DAY};
       const dzis = todayISO(), m = active(DB.machines);
       const sek = iso => Math.floor(new Date(iso + 'T10:00:00').getTime() / 1000);
+      const wcz = przesunISO(dzis, -1);
       SPRZ_PUL = {
-        a: {czas: sek(dzis), kwota: 100, maszyna: m[0].id},
-        b: {czas: sek(dzis), kwota: 20, maszyna: m[1].id},
-        c: {czas: sek(przesunISO(dzis, -29)), kwota: 7, maszyna: m[0].id},
-        d: {czas: sek(przesunISO(dzis, -30)), kwota: 999, maszyna: m[0].id},
-        e: {czas: sek(dzis), kwota: 3, maszyna: null}
+        a: {czas: sek(wcz), kwota: 100, maszyna: m[0].id},
+        b: {czas: sek(wcz), kwota: 20, maszyna: m[1].id},
+        c: {czas: sek(przesunISO(dzis, -30)), kwota: 7, maszyna: m[0].id},
+        d: {czas: sek(przesunISO(dzis, -31)), kwota: 999, maszyna: m[0].id},
+        e: {czas: sek(wcz), kwota: 3, maszyna: null},
+        f: {czas: sek(dzis), kwota: 55, maszyna: m[0].id}
       };
       DAY = dzis;
       const w = dniSprzedazyPulpitu();
       SPRZ_PUL = zapas.s; SPRZ_PUL_KLUCZ = zapas.k; DAY = zapas.d;
       return {ile: w.length, pierwszy: w[0].iso, ostatni: w[w.length - 1].iso,
               malejaco: w.every((d, i) => i === 0 || d.iso < w[i - 1].iso),
-              sumaDzis: w[0].suma, nierDzis: w[0].nier,
+              sumaWcz: w[0].suma, nierWcz: w[0].nier,
               rozbicie: [w[0].maszyny[m[0].id], w[0].maszyny[m[1].id]],
               brzeg: w[w.length - 1].suma,
               pustych: w.filter(d => !d.suma).length,
@@ -4009,8 +4018,13 @@ with sync_playwright() as p:
     check('rozkład na dni ma trzydzieści wierszy, nie tyle, ile minęło miesiąca',
           dni['ile'] == 30, dni)
     check('od najnowszego dnia', dni['malejaco'] is True and dni['pierwszy'] > dni['ostatni'], dni)
-    check('ostatni wiersz to dokładnie 29 dni wstecz', pg.evaluate(
-          "(d) => d === przesunISO(todayISO(), -29)", dni['ostatni']), dni)
+    # Tabela podsumowuje się w stopce i stoi pod kafelkiem z sumą „30 dni" — musi
+    # liczyć DOKŁADNIE to samo okno, bo inaczej dwie liczby pod tą samą nazwą
+    # różniłyby się o utarg dnia bieżącego i nie dałoby się poznać, która kłamie.
+    check('pierwszy wiersz to dzień poprzedni, nie dzisiejszy', pg.evaluate(
+          "(d) => d === przesunISO(todayISO(), -1)", dni['pierwszy']), dni)
+    check('ostatni wiersz to dokładnie 30 dni wstecz', pg.evaluate(
+          "(d) => d === przesunISO(todayISO(), -30)", dni['ostatni']), dni)
     check('to, co spadło poza okno, nie wchodzi do żadnego wiersza',
           dni['brzeg'] == 7 and dni['razem'] == 130, dni)
     # Dzień bez sprzedaży zostaje w tabeli: pusty wiersz mówi „nie zeszło nic",
@@ -4018,7 +4032,7 @@ with sync_playwright() as p:
     check('dni bez sprzedaży zostają jako puste wiersze', dni['pustych'] == 28, dni)
     check('wiersz dnia rozkłada się na automaty', dni['rozbicie'] == [100, 20], dni)
     check('a sprzedaż bez automatu idzie do własnej kolumny',
-          dni['nierDzis'] == 3 and dni['sumaDzis'] == 123, dni)
+          dni['nierWcz'] == 3 and dni['sumaWcz'] == 123, dni)
 
     sekcja('ZOBOWIĄZANIA Z CU 2.0: KAFELEK')
     # Faktury kosztowe prowadzi CU 2.0. Tutaj stoją dwie liczby, które przysyła n8n —
@@ -4586,7 +4600,13 @@ with sync_playwright() as p:
       // dokładnie te dwie, a nie cały SRV — reszta sekcji ma chodzić tak, jak
       // u właściciela z serwerem.
       window.__zapasPush = SRV.pushNow;
+      window.__zapasPull = SRV.pull;
       SRV.pushNow = async () => {};
+      // Trzecia droga do sieci: w aplikacji chodzi `setInterval` co minutę, który
+      // przy włączonym trybie serwerowym dociąga bazę. Sekcja trzymająca `SRV.on`
+      // dłużej niż chwilę prędzej czy później trafia w to okno — i wtedy sypie
+      // błędem, który z sekcją nie ma nic wspólnego. Migotało raz na kilka przebiegów.
+      SRV.pull = async () => {};
       ZAK = {}; ZAK_KLUCZ = zakZakres().od + '|' + zakZakres().doo;
       LISTA_OTW = 'lz1'; save(); go('dListy'); }"""
     pg.evaluate(LISTY); odswiez(pg, 400)
@@ -4662,6 +4682,35 @@ with sync_playwright() as p:
       ZAK_KLUCZ = 'x'; render(); }"""); odswiez(pg, 250)
     check('dwie nazwy fakturowe do jednego składnika', pg.evaluate(
           "() => pozycjeDostawcy(DB.ingredients[0].id, '5260250995').length") == 2)
+
+    # Lista dostawców powstaje z FAKTUR. `DB.zakupy.dostawcy` wygląda na rejestr
+    # dostawców i nim NIE JEST — zapisuje się ją wyłącznie przy POMIJANIU, więc wybór
+    # zbudowany z niej zawierał dokładnie tych, u których nic się nie kupuje.
+    # Fikstrura stawia oba przypadki naprzeciw siebie: dostawca z fakturami, którego
+    # w tamtej mapie NIE MA, i pominięty, który w niej jest.
+    pg.evaluate("""() => {
+      DB.zakupy.pomijaniNip = ['9999999999'];
+      DB.zakupy.dostawcy = {'9999999999': {nazwa: 'Serwis aut Kowalski'}};
+      ZAK['w1'].dostawca = 'MAKRO Cash and Carry Polska S.A.';
+      ZAK['w2'].dostawca = 'MAKRO Cash and Carry Polska S.A.'; render(); }""")
+    odswiez(pg, 200)
+    dost = pg.evaluate("() => dostawcyDoListy()")
+    check('dostawca z fakturami jest do wyboru, choć nie ma go w mapie nazw',
+          [d['l'] for d in dost] == ['MAKRO Cash and Carry Polska S.A.'], dost)
+    # Pomija się dostawców, których faktury świadomie trzymamy poza bazą składników
+    # (serwis auta, telefon) — lista zakupów do takiego nie ma po co prowadzić.
+    check('a pominięty nie, mimo że tylko on siedzi w tamtej mapie',
+          all(d['v'] != '9999999999' for d in dost), dost)
+    # Nazwa dostawcy musi dać się odczytać BEZ pozycji faktur: dociąga je tylko zarząd,
+    # a listę czyta także kucharz — i zobaczyłby goły NIP.
+    check('nazwa dostawcy stoi na liście, nie jest dochodzona przy każdym rysowaniu',
+          pg.evaluate("""() => {
+            const l = listaPoId('lz1');
+            l.dostawca = 'MAKRO Cash and Carry Polska S.A.';
+            const zapas = ZAK; ZAK = null;
+            const n = nazwaDostawcyListy(l);
+            ZAK = zapas;
+            return n; }""") == 'MAKRO Cash and Carry Polska S.A.')
     pg.evaluate("""() => { const i = DB.ingredients[0];
       dodajPozycje('lz1', i.id, i.name); }"""); odswiez(pg, 300)
     okno = pg.evaluate("""() => {
@@ -4796,8 +4845,71 @@ with sync_playwright() as p:
       clearTimeout(SRV.timer); SRV.dirty = false;
       if(window.__zapasPush){ SRV.pushNow = window.__zapasPush;
                               delete window.__zapasPush; }
+      // `SRV.on` jest już wyłączone wyżej, więc licznik minutowy odbije się
+      // od własnego warunku, zanim dojdzie do przywróconego `pull`.
+      if(window.__zapasPull){ SRV.pull = window.__zapasPull;
+                              delete window.__zapasPull; }
       DB.listyZakupow = []; ZAK = null; ZAK_KLUCZ = null;
       DB.zakupy.dopasowania = {}; save(); go('dHome'); }"""); odswiez(pg, 300)
+
+    sekcja('OSOBA NIEAKTYWNA: ZNIKA Z WYBORU, ZOSTAJE NA MIEJSCU')
+    # „Nieaktywny" ma dwie połowy i obie muszą trzymać. Logowania pilnuje serwer
+    # (sekcja KONTA w test-serwer.py); tutaj chodzi o drugą połowę: aplikacja
+    # przestaje taką osobę PROPONOWAĆ, ale nie zdejmuje jej stamtąd, gdzie już stoi.
+    # Wyłączenie konta nie jest cofnięciem historii — zmiany w grafiku i dostępy
+    # nadane wcześniej zostają, bo inaczej wyłączenie zmieniałoby zapisaną przeszłość.
+    # Kartoteka osób jest wspólna dla całej suity i późniejsze sekcje grafiku stoją
+    # na `os-a` i `os-b` — więc tę podmieniamy na czas sekcji i ODKŁADAMY, a nie
+    # zerujemy. Wyzerowana zabrała obsadę sekcji „GRAFIK: WSZYSCY ALBO TYLKO JA",
+    # która wywróciła się dwa tysiące wierszy dalej, na kliknięciu w przełącznik.
+    pg.evaluate("""() => {
+      window.__zapasOsob = {staff: DB.staff, listy: DB.listyZakupow};
+      DB.staff = [...(DB.staff || []),
+                  {id:'os-nc', name:'Zofia Stara', email:'zofia@lokal.pl', archived:true},
+                  {id:'os-nd', name:'Jan Dawny', email:'jan@lokal.pl', archived:true},
+                  {id:'os-ne', name:'Ewa Byla', email:'ewa@lokal.pl', archived:true}];
+      DB.listyZakupow = [{id:'lz9', nazwa:'Piątek', nip:'', osoba:'os-nd',
+        udostepniona:[active(DB.staff)[0].id, 'os-nc'], zamknieta:false,
+        utworzona:'2026-12-01', pozycje:[]}];
+      save(); }""")
+    check('osoba wyłączona wypada z obsady grafiku, czynna zostaje', pg.evaluate("""() => {
+      const w = active(DB.staff).map(o => o.id);
+      return w.length === DB.staff.length - 3
+             && ['os-nc', 'os-nd', 'os-ne'].every(id => w.indexOf(id) < 0); }"""))
+    pg.evaluate("() => oknoUstawienListy('lz9')"); pg.wait_for_timeout(300)
+    wyb = pg.evaluate("""() => ({
+      udo: [...document.querySelectorAll('#dlgBody [data-udo]')].map(c => c.dataset.udo),
+      zaznaczone: [...document.querySelectorAll('#dlgBody [data-udo]')]
+        .filter(c => c.checked).map(c => c.dataset.udo),
+      osoba: (COMBO.luOsoba.lista || []).map(o => o.v),
+      tagi: [...document.querySelectorAll('#dlgBody .osoba-chk')]
+        .filter(e => e.querySelector('.tag')).length,
+      czynni: active(DB.staff).map(o => o.id)})""")
+    # Osoba wyłączona, której nikt nigdzie nie wpisał, nie ma po co być na liście
+    # do zaznaczania — a wpisana wcześniej MUSI tam być, bo okno odbudowuje tablicę
+    # `udostepniona` z widocznych pól i bez niej zdjęłoby ją po cichu przy zapisie.
+    check('do wyboru „kto widzi" idą wszyscy czynni',
+          wyb['czynni'] and all(i in wyb['udo'] for i in wyb['czynni']), wyb)
+    check('plus ci wyłączeni, którzy już gdzieś na liście stoją',
+          'os-nc' in wyb['udo'] and 'os-nd' in wyb['udo'], wyb)
+    check('a osoba wyłączona i nigdzie nieużyta wypada', 'os-ne' not in wyb['udo'], wyb)
+    check('wpisana wcześniej zostaje zaznaczona',
+          wyb['zaznaczone'] == [wyb['czynni'][0], 'os-nc'], wyb)
+    check('przypisana do zakupów też zostaje do wyboru', 'os-nd' in wyb['osoba'], wyb)
+    # Bez znacznika wyglądałoby to na zwykłą osobę i wybór „kto widzi" proponowałby
+    # kogoś, kto się już nie zaloguje.
+    check('obie wyłączone mają przy sobie znacznik', wyb['tagi'] == 2, wyb)
+    pg.click('#dlgFoot button:has-text("Zapisz")'); odswiez(pg, 300)
+    check('zapis okna nie zdejmuje po cichu osoby wyłączonej', pg.evaluate("""() => {
+      const l = DB.listyZakupow.find(x => x.id === 'lz9');
+      return l.udostepniona.indexOf('os-nc') >= 0 && l.osoba === 'os-nd'
+             || [l.udostepniona, l.osoba]; }"""))
+    pg.evaluate("""() => { DB.staff = window.__zapasOsob.staff;
+      DB.listyZakupow = window.__zapasOsob.listy || [];
+      delete window.__zapasOsob; save(); go('dHome'); }""")
+    odswiez(pg, 300)
+    check('kartoteka osób wróciła taka, jaka była', pg.evaluate(
+          "() => DB.staff.every(o => o.id.indexOf('os-n') !== 0) && DB.staff.length > 0"))
 
     sekcja('ZOBOWIĄZANIA Z CU 2.0: RACHUNEK W n8n')
     # Kafelek pokazuje trzy liczby, ale LICZY je węzeł „Policz trzy liczby" w workflow —
