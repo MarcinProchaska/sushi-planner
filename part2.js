@@ -3098,21 +3098,19 @@ function vListy(){
     return String(b.zmieniona || b.utworzona || '').localeCompare(
            String(a.zmieniona || a.utworzona || ''));
   });
-  const otwarta = listaPoId(LISTA_OTW) || listyOtwarte()[0] || listy[0] || null;
-
   const wiersz = l => {
     const w = wartoscListy(l);
-    const zrobione = (l.pozycje || []).filter(p => p.zrobione).length;
+    const poz = l.pozycje || [];
+    const doKupienia = poz.filter(p => !p.zrobione).length;
     const opis = [l.nip ? esc(nazwaDostawcyListy(l)) : 'bez dostawcy',
                   l.osoba ? 'robi ' + esc(nazwaOsoby(l.osoba)) : 'nieprzypisana',
                   l.zamknieta ? 'zamknięta' : null].filter(Boolean).join(' · ');
-    return `<button class="lz${l.zamknieta ? ' zamkn' : ''}${
-        otwarta && l.id === otwarta.id ? ' wybr' : ''}" data-lista="${esc(l.id)}">
+    return `<button class="lz${l.zamknieta ? ' zamkn' : ''}" data-lista="${esc(l.id)}">
       <span class="lz-gl"><span class="lz-nazwa">${esc(l.nazwa || 'Bez nazwy')}</span>
         <span class="lz-pod">${opis}</span></span>
       <span class="lz-licz">${bezCen() ? '' :
           `<span class="num">${w.brutto ? zlPul(w.brutto) : '—'}</span>`}
-        <span class="hint">${zrobione} z ${(l.pozycje || []).length} kupione</span></span>
+        <span class="hint">${grupuj(poz.length)}/${grupuj(doKupienia)} pozycji</span></span>
     </button>`;
   };
 
@@ -3125,38 +3123,55 @@ function vListy(){
     </div>
     ${listy.length ? listy.map(wiersz).join('')
       : '<div class="empty">Nie ma jeszcze żadnej listy.</div>'}
-  </div>
-  ${otwarta ? kartaListy(otwarta) : ''}`;
+  </div>`;
 }
 
-/** Otwarta lista: podsumowanie i pozycje do odhaczania. */
-function kartaListy(l){
+/** Ekran JEDNEJ listy: pasek liczb, pozycje do odhaczania, dopisywanie.
+
+    Listy i pozycje stały wcześniej na jednym ekranie, jedna karta pod drugą — i na
+    telefonie na pozycje, czyli na jedyną rzecz, po którą się tu wchodzi, zostawała
+    niecała połowa ekranu. Lista list jest teraz spisem treści, a pozycje mają ekran
+    dla siebie. Wraca się „wstecz" — klawisza „Wróć" w aplikacji nie ma nigdzie. */
+function vLista(){
+  if(!maListy()){ VIEW = 'dHome'; return vDash(); }
+  const l = listaPoId(LISTA_OTW);
+  // Lista mogła zniknąć (usunięta na innym urządzeniu, wejście z adresu po czasie).
+  // Pusty ekran z nazwą „—" nie jest odpowiedzią; spis treści jest.
+  if(!l){ VIEW = 'dListy'; return vListy(); }
+  if(SRV.on && !ZAK){
+    after('dLista', async ()=>{ await wczytajZakupy(); render(); });
+  }
+  after('dLista', podepnijListy);
+
   const w = wartoscListy(l);
   const poz = l.pozycje || [];
   const doKupienia = poz.filter(p => !p.zrobione).length;
-  const ileCzego = (n, s) => grupuj(n) + ' '
-    + mnoga(n, 'pozycja', 'pozycje', 'pozycji') + ' ' + s;
-  const uwagi = [w.bezVat ? ileCzego(w.bezVat, 'po netto') : null,
-                 w.bezCeny ? ileCzego(w.bezCeny, 'bez ceny') : null]
+  /* Suma, która milczy o pozycjach bez stawki i bez ceny, kłamie — i nikt potem nie
+     umie wytłumaczyć różnicy. Uwaga idzie w JEDNĄ linię z kwotą, bo kafelek ma być
+     paskiem, a nie panelem: trzeci wiersz to z powrotem ten sam ekran co przedtem. */
+  const uwagi = [w.bezVat ? grupuj(w.bezVat) + ' po netto' : null,
+                 w.bezCeny ? grupuj(w.bezCeny) + ' bez ceny' : null]
     .filter(Boolean).join(', ');
-  return `<div class="card" style="margin-top:12px" id="lzKarta" data-lista="${esc(l.id)}">
-    <div class="row" style="justify-content:space-between;align-items:flex-start;margin-bottom:2px">
-      <div><h2 style="margin:0">${esc(l.nazwa || 'Bez nazwy')}</h2>
-        <div class="hint" style="margin:2px 0 0">${
-          l.nip ? esc(nazwaDostawcyListy(l)) : 'bez dostawcy'}${
-          l.osoba ? ' · robi ' + esc(nazwaOsoby(l.osoba)) : ''}</div></div>
-      ${canEdit() ? '<button class="btn" id="lzUstaw">Ustawienia listy</button>' : ''}
-    </div>
+  const opis = [l.nip ? esc(nazwaDostawcyListy(l)) : 'bez dostawcy',
+                l.osoba ? 'robi ' + esc(nazwaOsoby(l.osoba)) : null,
+                l.zamknieta ? 'zamknięta' : null].filter(Boolean).join(' · ');
 
-    <div class="tiles" style="margin:12px 0">
-      <div class="tile"><div class="lab">Do kupienia</div>
-        <div class="val num">${grupuj(doKupienia)}</div>
-        <div class="sub2">z ${grupuj(poz.length)} ${
-          mnoga(poz.length, 'pozycji', 'pozycji', 'pozycji')}</div></div>
-      ${bezCen() ? '' : `<div class="tile"><div class="lab">Wartość brutto</div>
-        <div class="val num">${w.brutto ? zlPul(w.brutto) : '—'}</div>
-        <div class="sub2">${uwagi ? 'w tym ' + esc(uwagi) : 'wszystko policzone'}</div></div>`}
+  /* Kołek zębaty idzie zaraz za nazwą, a podtytuł ma własny wiersz pod spodem.
+     Inaczej na telefonie podtytuł wypełniał wiersz do końca i przycisk zjeżdżał
+     na TRZECI wiersz — trzy wiersze nagłówka na ekranie, który powstał po to,
+     żeby pozycje miały miejsce. */
+  return `<div class="topbar lz-top"><h1>${esc(l.nazwa || 'Bez nazwy')}</h1>
+    ${canEdit() ? `<button class="btn ik" id="lzUstaw" title="Ustawienia listy"
+      aria-label="Ustawienia listy">${ikona('suwaki', 18)}</button>` : ''}
+    <span class="sub">${opis}</span></div>
+  <div class="card" id="lzKarta" data-lista="${esc(l.id)}">
+    <div class="tiles pasek-lz">
+      <div class="tile sm"><div class="lab">Pozycje / do kupienia</div>
+        <div class="val num">${grupuj(poz.length)}/${grupuj(doKupienia)}</div></div>
+      ${bezCen() ? '' : `<div class="tile sm"><div class="lab">Wartość brutto</div>
+        <div class="val num">${w.brutto ? zlPul(w.brutto) : '—'}</div></div>`}
     </div>
+    ${uwagi && !bezCen() ? `<div class="lz-uw">w tym ${esc(uwagi)}</div>` : ''}
 
     ${poz.length ? poz.map(p => `<div class="poz${p.zrobione ? ' kupione' : ''}">
       <input type="checkbox" data-poz="${esc(p.id)}" ${p.zrobione ? 'checked' : ''}
@@ -3200,7 +3215,9 @@ function opisPozycji(p){
   if(p.data) czesci.push('faktura ' + esc(dataKrotko(p.data)));
   if(p.cena && !(Number(p.vat) > 0))
     czesci.push('<span class="mut">bez stawki VAT — po netto</span>');
-  if(!p.cena) czesci.push('<span class="mut">wpisane ręcznie — bez ceny</span>');
+  /* „wpisane ręcznie — bez ceny" przy KAŻDEJ takiej pozycji było najdłuższym napisem
+     na ekranie i powtarzało to, co widać obok: w kolumnie kwoty stoi kreska. Ile
+     takich pozycji jest, mówi raz pasek nad listą. */
   return czesci.join(' · ');
 }
 
@@ -3213,14 +3230,16 @@ let LISTA_OTW = null;
 function podepnijListy(){
   document.querySelectorAll('[data-lista]').forEach(b => b.addEventListener('click', () => {
     if(b.tagName !== 'BUTTON') return;
-    LISTA_OTW = b.dataset.lista; render();
+    // Zejście na ekran jednej listy to przejście, nie wybór wiersza — więc `go()`,
+    // które kładzie wpis w historii. Dzięki temu „wstecz" wraca na spis list.
+    LISTA_OTW = b.dataset.lista; go('dLista');
   }));
   const nowa = document.getElementById('lzNowa');
   if(nowa) nowa.addEventListener('click', () => {
     const l = {id: uid('lz'), nazwa: 'Nowa lista', nip: '', osoba: '',
                udostepniona: [], pozycje: [], zamknieta: false,
                utworzona: new Date().toISOString()};
-    DB.listyZakupow.push(l); LISTA_OTW = l.id; save(); render();
+    DB.listyZakupow.push(l); LISTA_OTW = l.id; save(); go('dLista');
     oknoUstawienListy(l.id);
   });
   const ust = document.getElementById('lzUstaw');
