@@ -4611,33 +4611,115 @@ with sync_playwright() as p:
       LISTA_OTW = 'lz1'; save(); go('dListy'); }"""
     pg.evaluate(LISTY); odswiez(pg, 400)
 
-    ekr = pg.evaluate("""() => {
+    # --- ekran pierwszy: SAM SPIS LIST ---
+    # Listy i pozycje stały wcześniej na jednym ekranie i na telefonie na pozycje —
+    # czyli na jedyną rzecz, po którą się tu wchodzi — zostawała niecała połowa ekranu.
+    spis = pg.evaluate("""() => {
       const t = [...document.querySelectorAll('.lz')];
+      return {widok: VIEW, list: t.length,
+              zamknietych: document.querySelectorAll('.lz.zamkn').length,
+              pozycji: document.querySelectorAll('.poz').length,
+              kart: document.querySelectorAll('#lzKarta').length,
+              liczby: t.map(e => e.querySelector('.hint').textContent.trim()),
+              strzalka: getComputedStyle(t[0], '::after').content}; }""")
+    check('spis pokazuje wszystkie listy, zamknięta przygaszona',
+          spis['list'] == 3 and spis['zamknietych'] == 1, spis)
+    check('i ani jednej pozycji — te mają własny ekran',
+          spis['pozycji'] == 0 and spis['kart'] == 0, spis)
+    # Liczba pozycji łamana przez liczbę do kupienia: lz1 ma cztery pozycje, jedna
+    # odhaczona, więc 4/3.
+    check('liczba pozycji łamana przez liczbę do kupienia',
+          spis['liczby'][0] == '4/3 pozycji', spis)
+    # Wiersz prowadzi na inny ekran, więc niesie znak odnośnika — ten sam, co każdy
+    # odnośnik w aplikacji. Bez niego wygląda jak wiersz, który rozwija się w miejscu.
+    check('wiersz mówi znakiem, że prowadzi dalej', '›' in spis['strzalka'], spis)
+
+    # --- zejście na ekran jednej listy ---
+    pg.click('[data-lista="lz1"]'); odswiez(pg, 350)
+    weszlo = pg.evaluate("() => ({widok: VIEW, otw: LISTA_OTW, hash: location.hash})")
+    check('kliknięcie wiersza otwiera ekran tej listy',
+          weszlo['widok'] == 'dLista' and weszlo['otw'] == 'lz1', weszlo)
+    # Klawisza „Wróć" w aplikacji nie ma nigdzie — wraca przeglądarka i dolny pasek.
+    # Zejście głębiej MUSI więc zostawić wpis w historii, inaczej „wstecz" wyrzuca
+    # z aplikacji z ekranu, na którym spędza się najwięcej czasu.
+    check('adres niesie, która lista jest otwarta', weszlo['hash'] == '#dLista/lz1', weszlo)
+    pg.go_back(); odswiez(pg, 350)
+    check('„wstecz" wraca na spis list', pg.evaluate("() => VIEW") == 'dListy')
+    pg.go_forward(); odswiez(pg, 350)
+    check('a „dalej" z powrotem na listę', pg.evaluate(
+          "() => VIEW === 'dLista' && LISTA_OTW === 'lz1'"))
+    # Ekran podrzędny nie ma własnej zakładki, ale należy do „Zakupów" — bez tego
+    # menu gaśnie całe i nie mówi, gdzie się jest.
+    check('w menu świeci zakładka Zakupów', pg.evaluate(
+          "() => (document.querySelector('.nav.on')||{dataset:{}}).dataset.v === 'dListy'"))
+
+    ekr = pg.evaluate("""() => {
       const poz = [...document.querySelectorAll('.poz')];
       const kafle = [...document.querySelectorAll('#lzKarta .tile')];
-      return {list: t.length,
-              zamknietych: document.querySelectorAll('.lz.zamkn').length,
-              pozycji: poz.length,
+      const uw = document.querySelector('.lz-uw');
+      return {pozycji: poz.length,
               kupionych: document.querySelectorAll('.poz.kupione').length,
-              doKupienia: kafle[0].querySelector('.val').textContent.trim(),
+              male: kafle.every(k => k.classList.contains('sm')),
+              pozycjiKafel: kafle[0].querySelector('.val').textContent.trim(),
               wartosc: kafle[1].querySelector('.val').textContent.trim(),
-              uwaga: kafle[1].querySelector('.sub2').textContent.trim()}; }""")
-    check('widać wszystkie listy, zamknięta przygaszona',
-          ekr['list'] == 3 and ekr['zamknietych'] == 1, ekr)
+              uwaga: uw ? uw.textContent.trim() : null,
+              tytul: document.querySelector('.topbar h1').textContent.trim(),
+              zebatka: !!document.querySelector('#lzUstaw svg')}; }""")
     check('pozycje listy z odhaczonymi',
           ekr['pozycji'] == 4 and ekr['kupionych'] == 1, ekr)
-    check('„do kupienia" liczy nieodhaczone', ekr['doKupienia'] == '3', ekr)
+    check('nazwa listy jest tytułem ekranu, a ustawienia są znakiem w rogu',
+          ekr['tytul'] == 'Piątek — MAKRO' and ekr['zebatka'] is True, ekr)
+    # Panele mają być paskiem nad pozycjami, a nie drugim ekranem przed nimi.
+    check('oba panele w wersji małej', ekr['male'] is True, ekr)
+    check('panel pozycji niesie ułamek, nie dwie linie', ekr['pozycjiKafel'] == '4/3', ekr)
     # 2 × 89,90 × 1,05 = 188,79; 1 × 49,50 × 1,23 = 60,89; 3 × 10 bez stawki = 30 netto;
     # worki bez ceny w ogóle nie wchodzą.
     check('wartość brutto policzona ze stawek z faktur',
           ekr['wartosc'] == pg.evaluate("() => zlPul(279.68)"), ekr)
     # Suma, która milczy o pozycjach bez stawki i bez ceny, kłamie w trzecim miejscu
-    # po przecinku i nikt nie umie potem wytłumaczyć różnicy.
+    # po przecinku i nikt nie umie potem wytłumaczyć różnicy. Uwaga stoi POD paskiem:
+    # w kafelku łamała się na własny wiersz i podnosiła OBA (komórki siatki równają
+    # się do najwyższej), czyli kosztowała dwa razy tyle miejsca.
     check('i mówi wprost, czego nie umiała policzyć',
-          'po netto' in ekr['uwaga'] and 'bez ceny' in ekr['uwaga'], ekr)
+          ekr['uwaga'] and 'po netto' in ekr['uwaga'] and 'bez ceny' in ekr['uwaga'], ekr)
     check('pozycja bez stawki mówi o tym w swoim wierszu', pg.evaluate(
           """() => [...document.querySelectorAll('.poz')]
                .some(e => e.textContent.indexOf('bez stawki VAT') >= 0)"""))
+    # Napis „wpisane ręcznie — bez ceny" przy KAŻDEJ takiej pozycji był najdłuższym
+    # napisem na ekranie i powtarzał to, co widać obok: w kolumnie kwoty stoi kreska.
+    check('pozycja bez ceny nie tłumaczy się już w swoim wierszu', pg.evaluate(
+          """() => ![...document.querySelectorAll('.poz')]
+               .some(e => e.textContent.indexOf('bez ceny') >= 0)"""))
+
+    # --- dolny pasek trzyma się dołu ekranu ---
+    # `position:sticky` w przewijanej tabeli raz już odkleiło na iPhonie pasek
+    # `position:fixed` od krawędzi ekranu — objaw w zupełnie innym miejscu niż
+    # przyczyna. Oba nowe ekrany dostają ten sam pomiar, i to PO PRZEWINIĘCIU
+    # na sam dół, bo tam objaw widać.
+    for widok, ustaw in [('dListy', "LISTA_OTW = null; go('dListy')"),
+                         ('dLista', "LISTA_OTW = 'lz1'; go('dLista')")]:
+        for szer in (320, 390):
+            pg.set_viewport_size({'width': szer, 'height': 844})
+            pg.evaluate("() => { " + ustaw + "; }"); odswiez(pg, 300)
+            pg.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
+            odswiez(pg, 250)
+            pas = pg.evaluate("""() => {
+              const p = document.getElementById('dolpasek');
+              const r = p.getBoundingClientRect();
+              return {dol: Math.round(innerHeight - r.bottom),
+                      poz: getComputedStyle(p).position,
+                      lepkie: [...document.querySelectorAll('.main *')].filter(e =>
+                        ['sticky','fixed'].indexOf(getComputedStyle(e).position) >= 0).length,
+                      wBok: Math.round(document.documentElement.scrollWidth
+                                       - innerWidth)}; }""")
+            check('%s na %d px: dolny pasek przy krawędzi po przewinięciu'
+                  % (widok, szer), pas['dol'] == 0 and pas['poz'] == 'fixed', (widok, szer, pas))
+            check('%s na %d px: nic w treści nie jest przyklejone ani stałe'
+                  % (widok, szer), pas['lepkie'] == 0, (widok, szer, pas))
+            check('%s na %d px: strona nie przewija się w bok' % (widok, szer),
+                  pas['wBok'] <= 0, (widok, szer, pas))
+    pg.set_viewport_size({'width': 1400, 'height': 1000})
+    pg.evaluate("() => { LISTA_OTW = 'lz1'; go('dLista'); }"); odswiez(pg, 300)
 
     # --- dopisywanie ---
     ileBylo = pg.evaluate("() => listaPoId('lz1').pozycje.length")
@@ -4800,28 +4882,46 @@ with sync_playwright() as p:
     # --- granice ---
     # Pracownik chodzi po sklepie, więc listy widzi — ale tylko swoje.
     pg.evaluate("""() => { SRV.user = {email:'marek@lokal.pl', role:'staff'};
-      go('dListy'); }"""); odswiez(pg, 350)
+      LISTA_OTW = null; go('dListy'); }"""); odswiez(pg, 350)
+    spisPrac = pg.evaluate("""() => ({
+      widoczne: listyWidoczne().map(l => l.id),
+      przyciskNowa: !!document.getElementById('lzNowa')})""")
+    # Odhaczanie, poprawianie pozycji i ustawienia stoją już na ekranie JEDNEJ listy,
+    # więc granicy uprawnień trzeba szukać tam, a nie w spisie.
+    pg.evaluate("() => { LISTA_OTW = 'lz1'; go('dLista'); }"); odswiez(pg, 350)
     prac = pg.evaluate("""() => ({
       widok: VIEW, widoczne: listyWidoczne().map(l => l.id),
-      przyciskNowa: !!document.getElementById('lzNowa'),
       ustawienia: !!document.getElementById('lzUstaw'),
       edycjaPozycji: document.querySelectorAll('[data-edyt]').length,
       odhaczanie: document.querySelectorAll('input[data-poz]').length}) """)
     check('pracownik widzi tylko swoje i współdzielone',
           sorted(prac['widoczne']) == ['lz1', 'lz2', 'lz3'], prac)
     check('ale nie zakłada list ani nie zmienia ustawień',
-          not prac['przyciskNowa'] and not prac['ustawienia'], prac)
+          not spisPrac['przyciskNowa'] and not prac['ustawienia'], prac)
     check('i nie poprawia pozycji — od tego jest zarząd',
           prac['edycjaPozycji'] == 0, prac)
     check('odhaczać za to może, bo to on kupuje', prac['odhaczanie'] > 0, prac)
     # Ekran musi być na liście ekranów bez pieniędzy, inaczej render odbiłby
     # kucharza na Pulpit przy pierwszym przerysowaniu.
-    check('ekran list jest ekranem bez pieniędzy', pg.evaluate(
-          "() => EKRANY_BEZ_CEN.has('dListy')"))
+    check('oba ekrany list są ekranami bez pieniędzy', pg.evaluate(
+          "() => EKRANY_BEZ_CEN.has('dListy') && EKRANY_BEZ_CEN.has('dLista')"))
+    # Lista mogła zniknąć — usunięta na innym urządzeniu, wejście z adresu po czasie.
+    # Pusty ekran z nazwą „—" nie jest odpowiedzią; spis jest.
+    check('wejście w listę, której nie ma, odbija na spis', pg.evaluate("""() => {
+      const zapas = LISTA_OTW;
+      LISTA_OTW = 'nie-ma-takiej'; go('dLista');
+      const w = VIEW;
+      LISTA_OTW = zapas; go('dLista');
+      return w === 'dListy'; }"""))
     pg.evaluate("""() => { SRV.user = {email:'podglad@lokal.pl', role:'viewer'};
       go('dListy'); }"""); odswiez(pg, 300)
     check('podgląd list nie dostaje wcale', pg.evaluate(
           "() => VIEW !== 'dListy' && !maListy()"))
+    # Do ekranu prowadzą trzy drogi i granica musi stać we wszystkich trzech:
+    # sam ukryty wiersz nie chroni niczego, bo `go()` z adresu omija go bokiem.
+    pg.evaluate("() => { LISTA_OTW = 'lz1'; go('dLista'); }"); odswiez(pg, 300)
+    check('ani bocznym wejściem na ekran jednej listy', pg.evaluate(
+          "() => VIEW !== 'dLista'"))
 
     # --- migracja ---
     check('stara baza bez list dostaje pustą listę', pg.evaluate("""() => {
