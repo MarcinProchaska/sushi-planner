@@ -45,8 +45,8 @@ Nigdy nie zapisuj pliku „w ciemno". Jeśli wzorzec nie pasuje dokładnie raz �
 
 | Skrypt | Co sprawdza | Czas |
 |---|---|---|
-| `test-offline.py` | 1582 asercji, Playwright, tryb offline | ~80 s |
-| `test-serwer.py` | 502 asercji, end-to-end trybu serwerowego, wszystkie trasy API | ~70 s |
+| `test-offline.py` | 1596 asercji, Playwright, tryb offline | ~80 s |
+| `test-serwer.py` | 518 asercji, end-to-end trybu serwerowego, wszystkie trasy API | ~70 s |
 | `test-aktualizacji.sh` | pełny cykl samoaktualizacji na prawdziwym repo git | dłużej |
 
 Do iterowania nad jedną rzeczą: `test-offline.py --do NAZWA_SEKCJI` (≈6 s).
@@ -61,6 +61,20 @@ Do iterowania nad jedną rzeczą: `test-offline.py --do NAZWA_SEKCJI` (≈6 s).
   serwer nie oddaje klucza ani w kawałku, więc puste pole znaczy „nie zmieniam",
   a nie „kasuję" (inaczej każda poprawka id firmy wyrzucałaby klucz). Plik `cu20.json`
   dostaje prawa 600 PRZED podmianą nazwy, nie po niej.
+- **`DB.zakupy.dostawcy` NIE jest rejestrem dostawców.** To podręczna mapa nazw,
+  zapisywana wyłącznie w oknie „Pomijaj", żeby pominięty dostawca miał czytelną
+  nazwę w tabeli, gdy jego faktury przestają wchodzić do bazy. Lista dostawców
+  powstaje z FAKTUR — `zakDostawcy()`. Wybór zbudowany z tamtej mapy zawierał
+  dokładnie tych, u których nic się nie kupuje: bez MAKRO i bez Kuchni Świata.
+  Zanim weźmiesz strukturę za rejestr, sprawdź, kto do niej PISZE.
+- **Nazwę z cudzej kolekcji zapisuj przy wyborze, nie dochodź jej przy rysowaniu.**
+  Pozycje faktur dociąga tylko zarząd, więc nazwa dostawcy dochodzona z `ZAK`
+  pokazywała kucharzowi goły NIP. Lista niesie dziś własne pole `dostawca`.
+- **Aplikacja dociąga bazę `setInterval`-em co minutę przy włączonym `SRV.on`.**
+  Sekcja testu offline, która trzyma tryb serwerowy dłużej niż chwilę, prędzej
+  czy później trafia w to okno i sypie błędem przez `file://` — raz na kilka
+  przebiegów, w miejscu niezwiązanym z przyczyną. Podstawiaj `SRV.pull` razem
+  z `SRV.pushNow`.
 - **Kafelek bez sufitu rozpycha cały rząd siatki, a sufitu nie da się wziąć
   z wysokości sąsiada.** Komórki siatki rozciągają się do najwyższej w rzędzie, więc
   karta obok ma zawsze dokładnie tyle, co my — rachunek wychodzi kołowy i przycina
@@ -266,6 +280,25 @@ Do iterowania nad jedną rzeczą: `test-offline.py --do NAZWA_SEKCJI` (≈6 s).
 - **Puste miejsce po klawiszu trzeba zarezerwować, inaczej rząd się rozjeżdża.**
   `.xbtn.puste` to span bez treści o wymiarach krzyżyka. Pamiętaj wtedy o asercjach
   liczących klawisze: `.xbtn` łapie i prawdziwe, i puste — w testach `:not(.puste)`.
+- **Kartoteka osób jest WSPÓLNA dla całej suity offline.** Nowa sekcja podmieniła `DB.staff`
+  na własne osoby i na koniec wyzerowała je „po sobie" — zabierając obsadę sekcji
+  „GRAFIK: WSZYSCY ALBO TYLKO JA", która wywróciła się dwa tysiące wierszy dalej, na
+  kliknięciu w przełącznik, czyli w miejscu bez związku z przyczyną. Sekcja ODKŁADA stan
+  (`window.__zapas…`), nie zeruje go, i nie zakłada własnych identyfikatorów tam, gdzie
+  wystarczy `active(DB.staff)[0]`.
+- **Liczbę asercji bierz z przebiegu, który WIDZIAŁEŚ do końca.** `test-offline.py | grep -c`
+  na przebiegu przerwanym wyjątkiem podał 1205 zamiast 1596 i prawie wylądowało to
+  w README jako „spadek pokrycia". Najpierw `tail` i „WSZYSTKO PRZESZŁO", potem liczenie.
+- **Okno kończące się na dniu niepełnym znaczy co innego o ósmej rano niż o dwudziestej.**
+  Suma „ostatnie 7 dni" z dniem bieżącym w środku rosła w ciągu dnia pod niezmienioną nazwą,
+  a automaty sprzedają do wieczora. Okna porównawcze (7 i 30 dni) kończą się dziś na dniu
+  POPRZEDNIM; sam dzień stoi osobno wielką liczbą i tam niepełny być może, bo niczego
+  nie udaje. Nazwa okna („7 dni") tego nie mówi, więc daty jadą w `title`.
+- **Tabela, która sumuje się w stopce obok kafelka o tej samej nazwie, musi liczyć TO SAMO
+  okno.** Przesunięcie sumy „30 dni" o jeden dzień zostawiło pod nią raport dzienny liczący
+  po staremu — dwie liczby pod tą samą nazwą, na jednym ekranie, różniące się o utarg dnia
+  bieżącego i nie do rozstrzygnięcia, która kłamie. Zmieniając okno, `grep` po KAŻDYM miejscu,
+  które to okno podsumowuje, nie tylko po funkcji, którą się właśnie edytuje.
 - **Karta otwarta przed publikacją chodzi na starym kodzie.** Okno Aktualizacji pyta serwera,
   więc pokaże nową wersję, choć plik aplikacji w tej karcie jest sprzed wydania. Objaw:
   funkcja „przestała działać", a w konsoli `typeof nowaFunkcja === 'undefined'`. Zanim
