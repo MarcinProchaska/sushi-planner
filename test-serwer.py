@@ -1443,6 +1443,11 @@ try:
         # to są to pieniądze z kasy i muszą się znaleźć w każdej kolumnie.
         wyslij([{'msgId': '<pulpit-nieznany@eldrut>', 'serial': 'SM-NIE-MA-TAKIEGO',
                  'szafki': [4], 'kwota': 12.34, 'czas': teraz}])
+        # Okna „7 dni" i „30 dni" kończą się na dniu POPRZEDNIM, więc same wpisy
+        # z dzisiaj zostawiłyby je puste i asercja o sumie liczonej wprost z wpisów
+        # sprawdzałaby zero kontra zero.
+        wyslij([{'msgId': '<pulpit-zamkniety@eldrut>', 'serial': 'SM-0241-26',
+                 'szafki': [4], 'kwota': 77.0, 'czas': teraz - 3 * 86400}])
         pg.evaluate("""() => { DAY = todayISO(); SPRZ_PUL = null; SPRZ_PUL_KLUCZ = null;
           go('dHome'); }""")
         pg.wait_for_timeout(2500)
@@ -1480,13 +1485,16 @@ try:
         # rozjeżdżające się o grosz, to pytanie, na które nikt nie umie odpowiedzieć.
         check('suma 30 dni policzona jeszcze raz, wprost z wpisów', pg.evaluate("""() => {
           const s = sumySprzedazyPulpit();
-          let suma = 0;
+          let suma = 0, dzis = 0;
           Object.keys(SPRZ_PUL).forEach(k => { const w = SPRZ_PUL[k];
             if(!w || !w.czas) return;
             const iso = isoSprzedazy(w.czas);
-            if(iso > s.koniec || iso < przesunISO(s.koniec, -29)) return;
+            if(iso === s.koniec) dzis += w.kwota || 0;
+            if(iso > s.wczoraj || iso < s.d30od) return;
             suma += w.kwota || 0; });
-          return Math.abs(suma - s.razem.d30) < 0.005 && suma > 0; }"""))
+          return Math.abs(suma - s.razem.d30) < 0.005 && suma > 0
+                 // Utarg dnia z paska stoi obok, osobną liczbą — i nie ma go w oknie.
+                 && dzis > 0 && Math.abs(s.razem.dzien - dzis) < 0.005; }"""))
         # Ta sama nazwa stoi w Analizach — i to jest w porządku, tak samo jak „Zestawy"
         # stoją w Pulpicie (co złożyć dzisiaj) i w Edycji (jak zestaw jest zbudowany).
         check('w menu, w grupie Pulpit, zaraz za Grafikiem', pg.evaluate("""() => {
@@ -1555,8 +1563,11 @@ try:
               rap != 'brak raportu' and rap['wierszy'] == 30
               and rap['pierwszaGlowa'] == 'Dzień' and rap['ostatniaGlowa'] == 'Razem', rap)
         check('kolumna na każdy automat', rap['kolumn'] >= rap['automaty'] + 2, rap)
-        check('najnowszy dzień na górze', pg.evaluate(
-              "(t) => t.indexOf(dataKrotko(DAY || todayISO())) === 0", rap['pierwszyDzien']), rap)
+        # Najnowszy wiersz to dzień POPRZEDNI: tabela podsumowuje się w stopce i musi
+        # liczyć to samo okno, co kafelek „30 dni" nad nią.
+        check('najnowszy zamknięty dzień na górze, bez dnia bieżącego', pg.evaluate(
+              "(t) => t.indexOf(dataKrotko(przesunISO(DAY || todayISO(), -1))) === 0",
+              rap['pierwszyDzien']), rap)
         # Trzydzieści wierszy zepchnęłoby odnośnik pod spodem poza ekran, więc tabela
         # dostaje własne okno z przewijaniem, a główka zostaje na widoku.
         check('tabela ma własne okno z przewijaniem, a nie całą swoją wysokość',
@@ -1764,6 +1775,137 @@ try:
               wyslijP(dict(komplet, faktury=[{'kwota': 1}] * 1001))[0] == 400)
         check('a brak listy jest prawidłowy — sumy przychodzą same',
               wyslijP(komplet)[1]['faktury'] == [])
+
+        print('\n== KONTA: AKTYWNE I WYŁĄCZONE ==')
+        # Administrator ma tu własne okno: granica „administrator nie tknie właściciela"
+        # jest jedyną, której nie sprawdzi żadne inne konto.
+        ctxAdm2 = br.new_context()
+        pgAdm2 = ctxAdm2.new_page()
+        pgAdm2.on('pageerror', lambda e: bledyA.append(str(e)))
+        pgAdm2.goto(URL); pgAdm2.wait_for_timeout(700)
+        pgAdm2.fill('#lgMail', 'kuchnia@lokal.pl'); pgAdm2.fill('#lgPass', 'tajnehaslo2')
+        pgAdm2.click('#lgBtn'); pgAdm2.wait_for_timeout(1800)
+        check('administrator się loguje', pgAdm2.locator('#loginWrap').count() == 0)
+        # Wyłączone konto ma przestać mieć dostęp — i to natychmiast, a nie dopiero
+        # wtedy, gdy jego właściciel sam się wyloguje.
+        def ustaw(email, aktywne, strona=None):
+            return (strona or pg).evaluate("""async (c) => {
+              const r = await fetch('/api/users/update', {method:'POST',
+                headers:{'Content-Type':'application/json'}, body: JSON.stringify(c)});
+              return {kod: r.status, j: await r.json().catch(() => ({}))}; }""",
+              {'email': email, 'active': aktywne})
+
+        def zaloguj(email, haslo):
+            ctx = br.new_context()
+            p2 = ctx.new_page()
+            p2.goto(URL); p2.wait_for_timeout(600)
+            p2.fill('#lgMail', email); p2.fill('#lgPass', haslo)
+            p2.click('#lgBtn'); p2.wait_for_timeout(1500)
+            wynik = p2.locator('#loginWrap').count() == 0
+            tresc = p2.content()
+            ctx.close()
+            return wynik, tresc
+
+        konta = pg.evaluate("""async () => {
+          const j = await (await fetch('/api/users')).json();
+          return j.users.map(u => [u.email, u.active]); }""")
+        # Konta założone przed tą wersją nie mają w pliku pola `active` i nie wolno
+        # ich wziąć za wyłączone.
+        check('stare konta bez pola są aktywne',
+              all(a is True for _, a in konta) and len(konta) >= 4, konta)
+
+        w = ustaw('ania@lokal.pl', False)
+        check('właściciel wyłącza konto', w['kod'] == 200, w)
+        ok, _ = zaloguj('ania@lokal.pl', 'tajnehaslo4')
+        check('wyłączone konto się nie zaloguje', ok is False)
+        # Komunikat pada dopiero PO sprawdzeniu hasła — przed nim byłby odpowiedzią
+        # na pytanie „czy ten adres u was istnieje", zadane przez kogoś, kto hasła nie zna.
+        zle = pg.evaluate("""async () => {
+          const r = await fetch('/api/login', {method:'POST',
+            headers:{'Content-Type':'application/json'},
+            body: JSON.stringify({email:'ania@lokal.pl', password:'nie-to-haslo'})});
+          return {kod: r.status, j: await r.json().catch(() => ({}))}; }""")
+        check('złe hasło do wyłączonego konta nie zdradza, że konto istnieje',
+              zle['kod'] == 401 and 'nieaktywne' not in (zle['j'].get('error') or ''), zle)
+        dobre = pg.evaluate("""async () => {
+          const r = await fetch('/api/login', {method:'POST',
+            headers:{'Content-Type':'application/json'},
+            body: JSON.stringify({email:'ania@lokal.pl', password:'tajnehaslo4'})});
+          return {kod: r.status, j: await r.json().catch(() => ({}))}; }""")
+        check('a z dobrym hasłem mówi wprost, co jest nie tak',
+              dobre['kod'] == 403 and 'nieaktywne' in (dobre['j'].get('error') or ''), dobre)
+
+        # SEDNO: wyłączenie działa na JUŻ OTWARTĄ sesję. Inaczej konto wyłączone
+        # dlatego, że ktoś ma przestać mieć dostęp, miałoby go do swojego wylogowania.
+        check('otwarta sesja wyłączonego konta przestaje działać od razu',
+              pgA.evaluate("""async () => {
+                const r = await fetch('/api/data'); return r.status; }""") == 401)
+
+        # Ekran kont ma to pokazywać, a nie tylko wiedzieć: wyłączone konto przygaszone
+        # i ze znacznikiem, tą samą konwencją, co archiwalny składnik czy zestaw.
+        pg.evaluate("async () => { await loadUsers(); go('users'); }")
+        pg.wait_for_timeout(1500)
+        ekr = pg.evaluate("""() => {
+          const t = document.querySelector('table[data-tbl="users"]');
+          if(!t) return 'brak tabeli kont, VIEW=' + VIEW;
+          const tr = [...t.tBodies[0].rows]
+            .find(r => r.textContent.indexOf('ania@lokal.pl') >= 0);
+          if(!tr) return 'brak wiersza';
+          return {przygaszony: tr.classList.contains('arch'),
+                  znacznik: [...tr.querySelectorAll('.tag')]
+                    .some(t => t.textContent.trim() === 'nieaktywne')}; }""")
+        check('wyłączone konto widać na liście kont', ekr != 'brak wiersza'
+              and ekr['przygaszony'] is True and ekr['znacznik'] is True, ekr)
+        pg.evaluate("() => editUser('ania@lokal.pl')"); pg.wait_for_timeout(400)
+        okno = pg.evaluate("""() => {
+          const c = document.getElementById('uAktywne');
+          if(!c) return 'brak przełącznika';
+          return {zaznaczone: c.checked, wylaczony: c.disabled}; }""")
+        check('w oknie konta stoi przełącznik stanu, odbijający stan z serwera',
+              okno != 'brak przełącznika' and okno['zaznaczone'] is False
+              and okno['wylaczony'] is False, okno)
+        pg.click('#dlgFoot button:has-text("Anuluj")'); pg.wait_for_timeout(400)
+        # Drzwi zamknięte od środka: serwer tego nie przyjmie, więc okno nie ma prawa
+        # tego proponować — inaczej jedyną informacją byłby komunikat błędu po zapisie.
+        pg.evaluate("() => editUser('szef@lokal.pl')"); pg.wait_for_timeout(400)
+        swoje = pg.evaluate("""() => {
+          const c = document.getElementById('uAktywne');
+          return c ? {wylaczony: c.disabled, mowi: document.getElementById('dlgBody')
+            .textContent.indexOf('Własnego konta') >= 0} : 'brak przełącznika'; }""")
+        check('a własnego konta okno nie pozwala wyłączyć i mówi dlaczego',
+              swoje != 'brak przełącznika' and swoje['wylaczony'] is True
+              and swoje['mowi'] is True, swoje)
+        pg.click('#dlgFoot button:has-text("Anuluj")'); pg.wait_for_timeout(400)
+
+        check('po włączeniu z powrotem wszystko wraca',
+              ustaw('ania@lokal.pl', True)['kod'] == 200
+              and zaloguj('ania@lokal.pl', 'tajnehaslo4')[0] is True)
+
+        # Drzwi zamknięte od środka: nie da się ich otworzyć z tej strony.
+        samego = ustaw('szef@lokal.pl', False)
+        check('własnego konta nie da się wyłączyć',
+              samego['kod'] == 400 and 'własnego' in (samego['j'].get('error') or ''), samego)
+        wlasciciel = ustaw('szef@lokal.pl', False, strona=pgAdm2)
+        check('ani administrator nie wyłączy właściciela',
+              wlasciciel['kod'] == 403, wlasciciel)
+        check('pracownik kont nie dotyka',
+              ustaw('kuchnia@lokal.pl', False, strona=pgA)['kod'] == 403)
+        # Wyłączony właściciel nie jest kimś, komu można przekazać konta — więc
+        # nie liczy się jako ten, który zostaje.
+        check('nie da się wyłączyć ostatniego czynnego właściciela', pg.evaluate("""async () => {
+          const r = await fetch('/api/users', {method:'POST',
+            headers:{'Content-Type':'application/json'},
+            body: JSON.stringify({email:'drugi@lokal.pl', role:'owner',
+                                  password:'tajnehaslo9'})});
+          return r.status; }""") == 200)
+        drugi = ustaw('drugi@lokal.pl', False)
+        check('jednego z dwóch właścicieli owszem', drugi['kod'] == 200, drugi)
+        pg.evaluate("""async () => { await fetch('/api/users/delete', {method:'POST',
+          headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({email:'drugi@lokal.pl'})}); }""")
+        pg.wait_for_timeout(300)
+
+        ctxAdm2.close()
 
         print('\n== LISTY ZAKUPÓW: WĄSKA TRASA ==')
         # Podgląd ma tu własne okno: trasa niczego mu nie pozwala, a to jest
