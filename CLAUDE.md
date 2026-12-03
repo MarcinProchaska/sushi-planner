@@ -45,7 +45,7 @@ Nigdy nie zapisuj pliku „w ciemno". Jeśli wzorzec nie pasuje dokładnie raz �
 
 | Skrypt | Co sprawdza | Czas |
 |---|---|---|
-| `test-offline.py` | 1596 asercji, Playwright, tryb offline | ~80 s |
+| `test-offline.py` | 1621 asercji, Playwright, tryb offline | ~80 s |
 | `test-serwer.py` | 518 asercji, end-to-end trybu serwerowego, wszystkie trasy API | ~70 s |
 | `test-aktualizacji.sh` | pełny cykl samoaktualizacji na prawdziwym repo git | dłużej |
 
@@ -299,6 +299,21 @@ Do iterowania nad jedną rzeczą: `test-offline.py --do NAZWA_SEKCJI` (≈6 s).
   po staremu — dwie liczby pod tą samą nazwą, na jednym ekranie, różniące się o utarg dnia
   bieżącego i nie do rozstrzygnięcia, która kłamie. Zmieniając okno, `grep` po KAŻDYM miejscu,
   które to okno podsumowuje, nie tylko po funkcji, którą się właśnie edytuje.
+- **Zrzut `full_page` KŁAMIE o pasku `position:fixed`.** Pasek maluje się na nim raz,
+  w miejscu okna — czyli w środku wysokiego obrazka — i wygląda dokładnie jak usterka
+  „pasek odkleił się od dołu ekranu", którą naprawialiśmy naprawdę. Kosztowało to
+  fałszywy alarm właściciela. Zrzuty telefonu do oceny rób BEZ `full_page`, a dowodem,
+  że pasek trzyma się krawędzi, niech będzie POMIAR (`innerHeight - rect.bottom === 0`)
+  po przewinięciu na dół, nie obrazek.
+- **Ekran podrzędny bez własnej zakładki gasi całe menu.** `.nav.on` dopasowuje się do
+  `VIEW`, a ekranu jednej listy nie ma w menu — bez `navDla()` człowiek stoi na ekranie,
+  na którym spędza najwięcej czasu, i nic mu nie mówi, gdzie jest. Ta sama funkcja musi
+  pójść do `render()` ORAZ do `go()`: podświetlenie ustawiają oba.
+- **Rozdzielenie jednego ekranu na dwa przesuwa granicę uprawnień.** Odhaczanie,
+  poprawianie pozycji i ustawienia zjechały na ekran jednej listy, a asercje o tym,
+  czego pracownik NIE może, dalej patrzyły na spis — i przechodziły, nie sprawdzając
+  niczego, bo na spisie tych elementów nie ma u nikogo. Dzieląc ekran, przejdź asercje
+  uprawnień jedna po drugiej i zapytaj, na którym ekranie stoi teraz badany element.
 - **Karta otwarta przed publikacją chodzi na starym kodzie.** Okno Aktualizacji pyta serwera,
   więc pokaże nową wersję, choć plik aplikacji w tej karcie jest sprzed wydania. Objaw:
   funkcja „przestała działać", a w konsoli `typeof nowaFunkcja === 'undefined'`. Zanim
