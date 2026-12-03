@@ -417,6 +417,14 @@ liczy ekran Zakupów. To nie są dwa rachunki tej samej rzeczy: food cost odpowi
 „ile kosztuje składnik w recepturze", a lista — „ile zapłacę przy kasie". Dwa różne
 pytania mają prawo dać dwie różne liczby.
 
+**Lista dostawców powstaje z faktur** (`zakDostawcy()`), a nie z `DB.zakupy.dostawcy` —
+ta druga mapa wygląda na rejestr dostawców i nim nie jest: zapisuje się ją wyłącznie
+w oknie „Pomijaj". Wybór zbudowany z niej zawierał dokładnie tych dostawców, u których
+nic się nie kupuje. Pominiętych na liście do wyboru nie ma: pomija się tych, których
+faktury świadomie trzymamy poza bazą składników (serwis auta, telefon). Nazwa dostawcy
+**zapisuje się na liście** przy wyborze, bo pozycje faktur dociąga tylko zarząd —
+dochodzona przy rysowaniu pokazywałaby kucharzowi goły NIP.
+
 **Dostawca jest opcją, nie wymogiem.** Lista bez dostawcy działa jak kartka: nazwa
 i ilość. Po wskazaniu dostawcy dopisywane pozycje biorą jego **nazwy towarów,
 opakowania i ceny z faktur** — czytamy w tym celu istniejące dopasowania
@@ -765,6 +773,12 @@ Pytanie „ile dziś utargowaliśmy" padało codziennie i wymagało wejścia w A
 Odpowiada na nie **kafelek na Pulpicie**: wielka liczba to utarg wybranego dnia, a pod kreską
 trzy okna — **wczoraj**, **7 dni** i **30 dni**. Wczoraj jest tu najważniejsze z tych trzech,
 bo to jedyna liczba, z którą „dziś" da się porównać wprost: dzień, który już się domknął.
+
+Oba okna liczą się **od dnia poprzedniego wstecz** — dnia bieżącego w nich nie ma. Automaty
+sprzedają do wieczora, więc dzień bieżący jest niepełny: wliczony do sumy ciągnął ją w dół
+i „ostatnie 7 dni" znaczyło o ósmej rano co innego niż o dwudziestej, choć nazwa była ta sama.
+Okna są od porównywania, a porównuje się dni zamknięte. Sam dzień stoi wielką liczbą nad
+kreską i tam niepełny być może, bo niczego nie udaje. Daty okna widać w dymku nad liczbą.
 Kafelek stoi **drugi, zaraz za Grafikiem**, na każdej szerokości ekranu: sprzedaż jest tym,
 po co właściciel sięga najczęściej.
 
@@ -798,7 +812,12 @@ dnia".
 
 Ten sam raport jest w Analizach, ale tam liczy się **na miesiąc kalendarzowy** — a pierwszego
 dnia miesiąca miesiąc ma jeden dzień i tabela ma jeden wiersz. Tutaj okno jest kroczące:
-30 dni wstecz od dnia z paska, zawsze trzydzieści wierszy.
+trzydzieści dni zamkniętych, od dnia poprzedniego wstecz, zawsze trzydzieści wierszy.
+
+To **dokładnie to samo okno**, co suma „30 dni" na kafelku — tabela podsumowuje się w stopce
+i stoi na tym samym ekranie, więc gdyby liczyła o dzień więcej, dwie liczby pod tą samą nazwą
+różniłyby się o utarg dnia bieżącego i nie dałoby się poznać, która kłamie. Dnia bieżącego
+nie brakuje: stoi nad tabelą własnym kafelkiem.
 
 **Dni bez sprzedaży zostają w tabeli**, przygaszone. Pusty wiersz mówi „tego dnia nie zeszło
 nic"; brak wiersza nie mówi nic, a przy okazji przesuwa daty pod sąsiednie liczby.
@@ -1953,6 +1972,35 @@ Zarządza nimi właściciel **i administrator** — z jednym wyjątkiem: konta w
 administrator nie skasuje, nie zdegraduje i nie mianuje właścicielem nikogo innego.
 Bez tego mógłby jednym kliknięciem odciąć właściciela od jego własnego lokalu.
 
+#### Konto aktywne i wyłączone
+
+Przy każdym koncie, poza własnym, stoi przełącznik **Konto aktywne**. Wyłączone konto
+**nie zaloguje się** i znika z obsady grafiku oraz z wyboru „kto widzi listę" — ale
+**zostaje tam, gdzie już stoi**: wpisane zmiany i nadane dostępy nie zmieniają się ani
+o godzinę. Wyłączenie konta nie jest cofnięciem historii.
+
+Trzy rzeczy, których nie widać z opisu funkcji:
+
+- **Wyłączenie działa na już otwartą sesję, natychmiast.** Konto nieaktywne jest dla
+  serwera kontem nieistniejącym, i to przy sprawdzaniu ciasteczka, nie dopiero przy
+  logowaniu. Inaczej wyłączenie zaczynałoby działać wtedy, kiedy ta osoba sama zechce
+  się wylogować — a wyłącza się je zwykle właśnie dlatego, że ma przestać mieć dostęp teraz.
+- **„Konto nieaktywne" pada dopiero po sprawdzeniu hasła.** Przed nim byłaby to odpowiedź
+  na pytanie „czy ten adres u was istnieje", zadane przez kogoś, kto hasła nie zna. Przy
+  złym haśle wyłączone konto odpowiada tak samo jak każde inne.
+- **Drzwi nie zamykają się od środka.** Własnego konta nie da się wyłączyć, konta właściciela
+  nie wyłączy administrator, a ostatniego czynnego właściciela nie wyłączy nikt. Wyłączony
+  właściciel nie jest kimś, komu można przekazać konta, więc nie liczy się jako ten, który
+  zostaje.
+
+Po stronie aplikacji „nieaktywny" to jedno i to samo, zapisane po dwóch stronach: konto
+rządzi logowaniem, a osoba w grafiku — widocznością. Osoba dostaje `archived`, czyli
+dokładnie to, po czym `active()` filtruje już archiwalne składniki i zestawy; nie trzeba
+było dopisywać drugiego warunku w żadnym miejscu, które wybiera ludzi. W wyborze „kto widzi
+listę" obowiązuje za to znany wzorzec `!archived || już wpisany`: osoba wyłączona wypada
+z wyboru, ale wpisana wcześniej zostaje widoczna ze znacznikiem — inaczej okno odbudowałoby
+tablicę dostępów z widocznych pól i po cichu zdjęłoby ją przy pierwszym zapisie.
+
 Konta sprzed tego podziału migrują same przy pierwszym starcie serwera: rola `chef`
 (pełna edycja bazy) i każde konto z dawnym przełącznikiem „układa grafik" stają się
 `admin`. Nikomu niczego nie zabieramy, a sam przełącznik znika z `users.json`.
@@ -3076,8 +3124,8 @@ w `rysuj()`. Test na to jest w sekcji **GRAFIK: PORZĄDKI I ODPORNOŚĆ**.
 
 ```bash
 pip install playwright && playwright install chromium
-python3 test-offline.py        # 1582 asercji — silnik, widoki, wydruki, grafik, język wizualny  (~75 s)
-python3 test-serwer.py         # 502 asercji — logowanie, poziomy uprawnień, konflikty, PDF, zapisy  (~50 s)
+python3 test-offline.py        # 1596 asercji — silnik, widoki, wydruki, grafik, język wizualny  (~75 s)
+python3 test-serwer.py         # 518 asercji — logowanie, poziomy uprawnień, konflikty, PDF, zapisy  (~50 s)
 bash    test-aktualizacji.sh   #  28 asercji — pełny cykl aktualizacji i wycofania
 ```
 
