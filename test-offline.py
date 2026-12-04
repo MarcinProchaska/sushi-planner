@@ -4756,9 +4756,13 @@ with sync_playwright() as p:
       // się w dniu, w którym nikt jej nie ruszał. Ta rodzina błędów ma tu już
       // pięć głów — dane testu muszą powstawać WEWNĄTRZ okna, którego dotyczą.
       const dzien = i => przesunISO(todayISO(), i);
+      // `ilosc` to całe opakowanie z tamtej dostawy i bywa ułamkowa (towar ważony).
+      // `w2` zostaje BEZ niej celowo: faktury przyjęte przed 1.119 tego pola nie mają
+      // i nie wolno ich wziąć za zerowe.
       ZAK = {
         'w1': {data: dzien(-5), nip:'5260250995', klucz:'losos-trim',
-               opis:'ŁOSOŚ ATL.FILET TRIM E 1-1,5KG', jm:'kg', cena:89.90, vat:5},
+               opis:'ŁOSOŚ ATL.FILET TRIM E 1-1,5KG', jm:'kg', ilosc:4.2,
+               cena:89.90, wartosc:377.58, vat:5},
         'w2': {data: dzien(-60), nip:'5260250995', klucz:'losos-platy',
                opis:'ŁOSOŚ ŚWIEŻY PŁAT SKIN-ON', jm:'szt.', cena:94.50, vat:5}};
       ZAK_KLUCZ = 'x'; render(); }"""); odswiez(pg, 250)
@@ -4797,9 +4801,14 @@ with sync_playwright() as p:
       dodajPozycje('lz1', i.id, i.name); }"""); odswiez(pg, 300)
     okno = pg.evaluate("""() => {
       const b = [...document.querySelectorAll('#dlgBody .wyb')];
+      const kw = x => x.querySelector('.wyb-kw');
       return {otwarte: DLG.open, opcji: b.length,
               nazwy: b.map(x => x.querySelector('.wyb-nazwa').textContent),
               daty: b.map(x => x.querySelector('.wyb-pod').textContent.indexOf('faktura') >= 0),
+              kwoty: b.map(x => kw(x).firstChild.textContent.trim()),
+              pody: b.map(x => x.querySelector('.wyb-pod').textContent.replace(/\s+/g, ' ')),
+              zaJedn: zlPul(89.9) + '/kg', zaSztuke: zlPul(94.5) + '/szt.',
+              ostatnio: 'ostatnio 4,2 × kg za ' + zlPul(377.58),
               wysokosc: b.length ? Math.round(b[0].getBoundingClientRect().height) : 0}; }""")
     # Tylko człowiek wie, o którą postać towaru chodzi — zgadywanie wybrałoby raz
     # dobrze, a raz źle i nikt by nie wiedział, kiedy.
@@ -4808,10 +4817,24 @@ with sync_playwright() as p:
     check('każda mówi, z kiedy jest cena',
           len(okno['daty']) == 2 and all(okno['daty']), okno)
     check('wiersz wyboru pod palec', okno['wysokosc'] >= 44, okno)
+    # Dużą liczbą stoi cena JEDNEJ jednostki, bo tyle wejdzie na listę.
+    check('kwotą jest cena jednej jednostki z faktury',
+          okno['kwoty'][0] == okno['zaJedn']
+          and okno['kwoty'][1] == okno['zaSztuke'], okno)
+    # Jednostka na fakturze znaczy u różnych towarów co innego: raz jest nią opakowanie,
+    # raz kilogram z dwukilowego pudełka. Z danych nie da się tego rozstrzygnąć, więc
+    # okno mówi, co i za ile weszło ostatnio — i to człowiek decyduje o ilości.
+    check('obok stoi ostatnia dostawa: ile i za ile',
+          okno['ostatnio'] in okno['pody'][0], okno)
+    # Faktury przyjęte przed 1.119 nie mają pola `ilosc`. Brak to nie zero: o tym,
+    # czego nie wiemy, milczymy, zamiast wypisywać „1 ×" na wszelki wypadek.
+    check('a przy fakturze bez zapisanej ilości nie ma o niej ani słowa',
+          'ostatnio' not in okno['pody'][1], okno)
     pg.click('#dlgBody .wyb'); odswiez(pg, 300)
     zWyboru = pg.evaluate("""() => { const l = listaPoId('lz1');
       const p = l.pozycje[l.pozycje.length - 1];
       return {nazwa: p.nazwa, jm: p.jm, cena: p.cena, vat: p.vat, data: p.data,
+              ilosc: p.ilosc, brutto: kwotaPozycji(p),
               klucz: p.klucz, otwarte: DLG.open}; }""")
     # Na półce szuka się nazwy Z FAKTURY, nie naszej nazwy składnika.
     check('wybrana pozycja wchodzi z nazwą, jednostką, ceną i stawką z faktury',
@@ -4819,6 +4842,13 @@ with sync_playwright() as p:
           and zWyboru['cena'] == 89.9 and zWyboru['vat'] == 5
           and zWyboru['data'] == pg.evaluate("() => przesunISO(todayISO(), -5)")
           and not zWyboru['otwarte'], zWyboru)
+    # Na listę wchodzi JEDNA jednostka fakturowa — decyzja właściciela. Ilości nie
+    # zgadujemy z faktury, bo jednostka znaczy u różnych towarów co innego, a ilość
+    # z ostatniej dostawy („ostatnio 4,2 kg") byłaby wtedy liczbą wziętą znikąd.
+    check('a ilość to jedna jednostka — resztę wpisuje człowiek',
+          zWyboru['ilosc'] == 1, zWyboru)
+    check('więc kwota pozycji to cena tej jednej jednostki, brutto',
+          abs(zWyboru['brutto'] - round(89.9 * 1.05, 2)) < 0.005, zWyboru)
 
     # --- kafelek na Pulpicie ---
     pg.evaluate("() => go('dHome')"); odswiez(pg, 400)
