@@ -3324,8 +3324,33 @@ function dodajPozycje(idL, ingId, tekst){
           cena: cena, vat: null});
 }
 
-/** Pozycja listy zbudowana z pozycji fakturowej: nazwa i jednostka z faktury,
-    bo to ich szuka się na półce, a cena i stawka z OSTATNIEJ faktury. */
+/** Ile tego ostatnio weszło — albo `null`, gdy faktura tego nie zapisała.
+
+    Zero i brak to dwie różne rzeczy: faktury przyjęte przed 1.119 nie mają pola
+    `ilosc` i nie wolno z nich wyczytać, że nie weszło nic. */
+function iloscZFaktury(w){
+  const ile = Number((w || {}).ilosc);
+  return isFinite(ile) && ile > 0 ? ile : null;
+}
+
+/** Ile kosztowała cała tamta dostawa, netto. Liczymy z ceny jednostkowej i ilości,
+    a nie z `wartosc` z faktury: `cena` jest już policzona jako `wartość ÷ ilość`
+    (patrz `server.py`), więc ta para zawsze zgadza się z tym, co pokaże lista. */
+function kwotaZFaktury(w){
+  const c = Number((w || {}).cena), ile = iloscZFaktury(w);
+  if(!isFinite(c) || !c || !ile) return null;
+  return Math.round(ile * c * 100) / 100;
+}
+
+/** Pozycja listy zbudowana z pozycji fakturowej: nazwa, jednostka i cena z faktury,
+    bo to ich szuka się na półce.
+
+    Ilość to JEDNA jednostka fakturowa — i to jest decyzja właściciela, nie uproszczenie.
+    Jednostka na fakturze znaczy u różnych towarów co innego: raz jest nią opakowanie
+    („2 × opak. po 118,40"), raz kilogram z dwukilowego pudełka („2 × kg po 59,20").
+    Z samych danych nie da się odróżnić jednego od drugiego, więc nie zgadujemy: na listę
+    wchodzi jedna jednostka z jej ceną, a ILOŚĆ WPISUJE CZŁOWIEK — on jeden wie, czy
+    bierze pudełko, czy kilogram. Co i za ile weszło ostatnio, mówi okno wyboru. */
 function zGrupy(ing, g){
   const w = g.ostatnia || {};
   return {nazwa: g.opis || ing.name, ing: ing.id, klucz: g.klucz,
@@ -3339,15 +3364,25 @@ function zGrupy(ing, g){
     o którą postać towaru chodzi. Data stoi przy każdej, bo cena jest tyle warta,
     ile ta data. */
 function oknoWyboruPozycji(idL, ing, grupy){
+  const ilePisz = n => grupuj(num(n, 3).replace(/,?0+$/, ''));
   const wiersze = grupy.map((g, i) => {
     const w = g.ostatnia || {};
     const przel = g.dop && g.dop.przelicz ? g.dop.przelicz : 1;
+    const jm = g.jm || 'szt.';
+    const ile = iloscZFaktury(w), razem = kwotaZFaktury(w);
+    /* Duża liczba to cena JEDNEJ jednostki — bo tyle wejdzie na listę. Obok stoi
+       ostatnia dostawa („ostatnio 2 × opak. za 236,80 zł") i to ona odpowiada na
+       pytanie, którego z danych nie da się rozstrzygnąć: czy ta jednostka to pudełko,
+       czy kilogram. Przy fakturze bez zapisanej ilości tego fragmentu nie ma — milczy
+       się o tym, czego się nie wie, zamiast wypisywać „1 ×" na wszelki wypadek. */
+    const ostatnio = ile && razem
+      ? 'ostatnio ' + ilePisz(ile) + ' × ' + esc(jm) + ' za ' + zlPul(razem) + ' · ' : '';
     return `<button class="wyb" data-g="${i}">
       <span class="wyb-gl"><span class="wyb-nazwa">${esc(g.opis || '')}</span>
-        <span class="wyb-pod">${esc(g.jm || 'szt.')} · 1 ${esc(g.jm || 'szt.')} =
+        <span class="wyb-pod">${ostatnio}1 ${esc(jm)} =
           ${esc(num(przel, 3).replace(/,?0+$/, ''))} ${esc(ing.unit || '')} składnika ·
           faktura ${esc(w.data ? dataKrotko(w.data) : '—')}</span></span>
-      <span class="wyb-kw">${w.cena ? zlPul(w.cena) + '/' + esc(g.jm || 'szt.') : '—'}
+      <span class="wyb-kw">${w.cena ? zlPul(w.cena) + '/' + esc(jm) : '—'}
         <span class="hint">netto</span></span>
     </button>`;
   }).join('');
@@ -3355,10 +3390,13 @@ function oknoWyboruPozycji(idL, ing, grupy){
     `<div class="hint" style="margin-bottom:10px">U dostawcy
        <b>${esc(nazwaDostawcyListy(listaPoId(idL)))}</b> ten składnik kupowaliście pod
        ${mnoga(grupy.length, 'jedną nazwą', 'kilkoma nazwami', 'kilkoma nazwami')}.
-       Wybierz tę, o którą chodzi — nazwa, opakowanie i cena wejdą na listę.</div>
+       Wybierz tę, o którą chodzi — nazwa, jednostka i cena wejdą na listę.</div>
      <div class="wyblista">${wiersze}</div>
-     <div class="hint" style="margin-top:10px">Data mówi, z kiedy jest cena. Przy pozycji
-       sprzed pół roku liczba na liście będzie tyle warta, ile ta data.</div>`,
+     <div class="hint" style="margin-top:10px">Na listę wchodzi <b>jedna jednostka</b>
+       z tą ceną — ilość wpisujesz sam, bo tylko ty wiesz, czy bierzesz pudełko, czy
+       kilogram. „Ostatnio" mówi, co i za ile weszło poprzednim razem. Data mówi,
+       z kiedy jest cena: przy pozycji sprzed pół roku liczba na liście będzie tyle
+       warta, ile ta data.</div>`,
     [{label: 'Anuluj'}], () => {
       document.querySelectorAll('#dlgBody .wyb').forEach(b => b.addEventListener('click', () => {
         const l = listaPoId(idL);
