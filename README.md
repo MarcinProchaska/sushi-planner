@@ -425,6 +425,15 @@ zamiast dwóch.
   nad listą, dwie równe kolumny na każdej szerokości. Uwaga o tym, czego suma nie umiała
   policzyć („w tym 1 po netto, 1 bez ceny"), stoi POD paskiem: w kafelku łamała się na
   własny wiersz i podnosiła OBA kafelki, bo komórki siatki równają się do najwyższej.
+- **Pozycja z faktury wchodzi po jednej jednostce, z ceną tej jednostki** (1.119.0),
+  a ilość wpisuje człowiek. Jednostka na fakturze znaczy u różnych towarów co innego:
+  raz jest nią opakowanie („2 × opak. po 118,40"), raz kilogram z dwukilowego pudełka
+  („2 × kg po 59,20") — faktura nie ma pola, które by to rozstrzygało. Wariant „bierz
+  ilość z ostatniej faktury" został zbudowany i odrzucony: przy każdym towarze ważonym
+  dawałby liczbę wziętą znikąd (łosoś: 4,2 kg, bo tyle akurat wtedy zważono).
+  Okno wyboru mówi za to wprost, **co i za ile weszło ostatnio** („ostatnio 2 × opak.
+  za 236,80 zł") — i to jest odpowiedź na pytanie, czy ta jednostka to pudełko, czy
+  kilogram. Przy fakturze bez zapisanej ilości tego fragmentu nie ma: brak pola to nie zero.
 - **Napisu „wpisane ręcznie — bez ceny" przy pozycji nie ma.** Był najdłuższym napisem
   na ekranie i powtarzał to, co widać obok: w kolumnie kwoty stoi kreska.
 - Wraca się **„wstecz"** — klawisza „Wróć" w aplikacji nie ma nigdzie. Adres to
@@ -3149,7 +3158,7 @@ w `rysuj()`. Test na to jest w sekcji **GRAFIK: PORZĄDKI I ODPORNOŚĆ**.
 
 ```bash
 pip install playwright && playwright install chromium
-python3 test-offline.py        # 1621 asercji — silnik, widoki, wydruki, grafik, język wizualny  (~75 s)
+python3 test-offline.py        # 1626 asercji — silnik, widoki, wydruki, grafik, język wizualny  (~75 s)
 python3 test-serwer.py         # 518 asercji — logowanie, poziomy uprawnień, konflikty, PDF, zapisy  (~50 s)
 bash    test-aktualizacji.sh   #  28 asercji — pełny cykl aktualizacji i wycofania
 ```
