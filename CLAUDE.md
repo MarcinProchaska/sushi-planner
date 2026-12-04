@@ -45,7 +45,7 @@ Nigdy nie zapisuj pliku „w ciemno". Jeśli wzorzec nie pasuje dokładnie raz �
 
 | Skrypt | Co sprawdza | Czas |
 |---|---|---|
-| `test-offline.py` | 1621 asercji, Playwright, tryb offline | ~80 s |
+| `test-offline.py` | 1626 asercji, Playwright, tryb offline | ~80 s |
 | `test-serwer.py` | 518 asercji, end-to-end trybu serwerowego, wszystkie trasy API | ~70 s |
 | `test-aktualizacji.sh` | pełny cykl samoaktualizacji na prawdziwym repo git | dłużej |
 
@@ -314,6 +314,17 @@ Do iterowania nad jedną rzeczą: `test-offline.py --do NAZWA_SEKCJI` (≈6 s).
   czego pracownik NIE może, dalej patrzyły na spis — i przechodziły, nie sprawdzając
   niczego, bo na spisie tych elementów nie ma u nikogo. Dzieląc ekran, przejdź asercje
   uprawnień jedna po drugiej i zapytaj, na którym ekranie stoi teraz badany element.
+- **Jednostka na fakturze znaczy u różnych towarów co innego.** Raz jest nią opakowanie
+  („2 × opak. po 118,40"), raz kilogram z dwukilowego pudełka („2 × kg po 59,20") — i z samych
+  danych nie da się odróżnić jednego od drugiego, bo faktura nie ma pola „co to jest jedno
+  opakowanie". Dlatego na listę zakupów wchodzi JEDNA jednostka z jej ceną, a ilość wpisuje
+  człowiek; okno wyboru mówi tylko, co i za ile weszło ostatnio. Pierwsza wersja brała ilość
+  z faktury i byłaby liczbą wziętą znikąd przy każdym towarze ważonym. **Zanim wyliczysz coś
+  z cudzej jednostki, sprawdź, czy ta jednostka znaczy to samo w każdym wierszu.**
+- **Brak pola to nie zero.** Faktury przyjęte przed 1.119 nie mają `ilosc`. Fragment „ostatnio
+  N × jm" pojawia się tylko wtedy, gdy ilość naprawdę jest — wypisane „1 ×" na wszelki wypadek
+  byłoby zmyśleniem, a nie wartością domyślną. Osobna asercja pilnuje, że przy takiej fakturze
+  w oknie nie ma o ilości ani słowa.
 - **Karta otwarta przed publikacją chodzi na starym kodzie.** Okno Aktualizacji pyta serwera,
   więc pokaże nową wersję, choć plik aplikacji w tej karcie jest sprzed wydania. Objaw:
   funkcja „przestała działać", a w konsoli `typeof nowaFunkcja === 'undefined'`. Zanim
