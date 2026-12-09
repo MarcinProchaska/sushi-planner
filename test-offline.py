@@ -5271,6 +5271,149 @@ with sync_playwright() as p:
           and 'nie rozczytano' in zle[0]['powod'], zle)
     check('i nic poza tym nie wyszło', len(ok) == 8, len(ok))
 
+    sekcja('Z ZAŁADUNKU ZESZŁO: PROCENT PLANU')
+    # Karta odpowiada na jedno pytanie: ile towaru postawiliśmy i jaka jego część
+    # znalazła kupca. Rachunek liczy się bez serwera, więc i test idzie bez niego —
+    # podstawiamy sprzedaż wprost, dzięki czemu granice okna wypadają tam, gdzie chcemy.
+    pg.evaluate("""() => {
+      const z = active(DB.sets).slice(0, 2);
+      // Cennik jest WSPÓLNY dla całej suity: podmieniony i nieprzywrócony wywrócił
+      // sekcję o food coście dodatków tysiąc wierszy dalej.
+      window.__zapasZal = {loads: DB.loads, week: DB.week, layout: DB.vending.layout,
+                           sprz: SPRZ, wyk: SPRZ_WYK, mies: SPRZ_MIES,
+                           zal: Object.assign({}, SPRZ_ZAL), ceny: z.map(x => x.prices),
+                           on: SRV.on, user: SRV.user, push: SRV.pushNow, pull: SRV.pull};
+      SRV.pushNow = async () => {}; SRV.pull = async () => {};
+      z[0].prices = Object.assign({}, z[0].prices, {vending: 100});
+      z[1].prices = Object.assign({}, z[1].prices, {vending: 50});
+      // Trzy szafki na automat: dwie z droższym zestawem, jedna z tańszym. Reszta pusta,
+      // żeby liczby dało się policzyć w pamięci.
+      DB.vending.layout = {1: z[0].id, 2: z[0].id, 3: z[1].id};
+      const zal = nowyZaladunek('Testowy');
+      DB.loads = [zal];
+      DB.week = {};
+      DNI.forEach(d => { DB.week[d.k] = zal.id; });
+      return {a: z[0].id, b: z[1].id, maszyn: active(DB.machines).length,
+              m0: active(DB.machines)[0].id}; }""")
+    stanZ = pg.evaluate("""() => ({a: active(DB.sets)[0].id, b: active(DB.sets)[1].id,
+      maszyn: active(DB.machines).length, m0: active(DB.machines)[0].id})""")
+    M = stanZ['maszyn']
+    # Pięć sprzedaży WCZORAJ i trzy DZIŚ. Dzisiejsze nie mają prawa wejść: towar stoi
+    # w automacie od rana, a sprzedaje się do wieczora, więc dzień bieżący zaniżałby
+    # procent tym mocniej, im wcześniej się patrzy. Ta sama zasada, co przy oknach
+    # na Pulpicie.
+    pg.evaluate("""([a, m0]) => {
+      const sek = (iso, g) => Math.floor(new Date(iso + 'T' + g + ':00').getTime() / 1000);
+      const wcz = przesunISO(todayISO(), -1), dzis = todayISO();
+      SPRZ_WYK = {};
+      for(let i = 0; i < 5; i++) SPRZ_WYK['w' + i] =
+        {czas: sek(wcz, '12:0' + i), kwota: 90, maszyna: m0, zestaw: a};
+      for(let i = 0; i < 3; i++) SPRZ_WYK['d' + i] =
+        {czas: sek(dzis, '12:0' + i), kwota: 90, maszyna: m0, zestaw: a};
+      SPRZ = SPRZ_WYK; SPRZ_BLAD = null; }""", [stanZ['a'], stanZ['m0']])
+
+    r7 = pg.evaluate("() => zaladunekVsSprzedaz(7)")
+    check('okno kończy się na wczoraj, więc dzisiejsza sprzedaż nie wchodzi',
+          r7['zestawy'][stanZ['a']]['sprzSzt'] == 5
+          and r7['koniec'] == pg.evaluate("() => przesunISO(todayISO(), -1)"), r7['koniec'])
+    check('a zaczyna siedem dni wcześniej', r7['od'] == pg.evaluate(
+          "() => przesunISO(todayISO(), -7)"), r7['od'])
+    # Siedem dni z załadunkiem × dwie szafki droższego zestawu × tyle automatów, ile stoi.
+    check('załadunek liczy się dzień po dniu, z planu tygodnia',
+          r7['dniZal'] == 7 and r7['zestawy'][stanZ['a']]['zalSzt'] == 2 * 7 * M,
+          (r7['dniZal'], r7['zestawy'][stanZ['a']]))
+    check('i w złotówkach po cenniku, nie po tym, co wpłynęło',
+          abs(r7['zestawy'][stanZ['a']]['zalZl'] - 100 * 2 * 7 * M) < 0.01,
+          r7['zestawy'][stanZ['a']])
+    check('sprzedaż w złotówkach to kwota, która naprawdę wpłynęła',
+          abs(r7['zestawy'][stanZ['a']]['sprzZl'] - 5 * 90) < 0.01,
+          r7['zestawy'][stanZ['a']])
+    # Zestaw, który stoi w szafkach, a nie sprzedał się ani razu, MUSI być w tabeli:
+    # to jego zero jest tu najciekawsze.
+    check('zestaw bez sprzedaży zostaje w rachunku z zerem',
+          r7['zestawy'][stanZ['b']]['zalSzt'] == 1 * 7 * M
+          and r7['zestawy'][stanZ['b']]['sprzSzt'] == 0, r7['zestawy'][stanZ['b']])
+    # Sumy po zestawach i po automatach to te same pieniądze policzone dwa razy —
+    # rozjazd znaczyłby, że jakaś sprzedaż ma zestaw bez automatu albo odwrotnie.
+    sumZ = sum(x['sprzSzt'] for x in r7['zestawy'].values())
+    sumA = sum(x['sprzSzt'] for x in r7['automaty'].values())
+    check('suma po zestawach zgadza się z sumą po automatach', sumZ == sumA == 5,
+          (sumZ, sumA))
+
+    r30 = pg.evaluate("() => zaladunekVsSprzedaz(30)")
+    check('okno trzydziestu dni ładuje trzydzieści razy więcej',
+          r30['dniZal'] == 30 and r30['zestawy'][stanZ['a']]['zalSzt'] == 2 * 30 * M,
+          (r30['dniZal'], r30['zestawy'][stanZ['a']]))
+
+    # Dzień bez przypisanego załadunku nie wnosi NIC — ani do licznika, ani do mianownika.
+    # Gdyby wnosił zero, procent dzieliłby się przez zero; gdyby wnosił pełny automat,
+    # kłamałby o towarze, którego tam nie było. W oknie siedmiu dni każdy dzień tygodnia
+    # wypada dokładnie raz, więc zdjęcie jednego zdejmuje dokładnie jeden dzień.
+    bezDnia = pg.evaluate("""() => {
+      const k = DNI[0].k, zapas = DB.week[k];
+      delete DB.week[k];
+      const r = zaladunekVsSprzedaz(7);
+      DB.week[k] = zapas;
+      return {dniZal: r.dniZal, zal: r.zestawy[active(DB.sets)[0].id].zalSzt}; }""")
+    check('dzień bez załadunku nie wchodzi do mianownika',
+          bezDnia['dniZal'] == 6 and bezDnia['zal'] == 2 * 6 * M, bezDnia)
+
+    # --- karta na ekranie ---
+    pg.evaluate("""() => { SRV.on = true; SRV.user = {email:'szef@lokal.pl', role:'owner'};
+      SPRZ_MIES = todayISO().slice(0, 7); SPRZ_ZAL = {okno: 7, miara: 'szt'};
+      go('sprzedaz'); }"""); odswiez(pg, 400)
+    karta = pg.evaluate("""() => {
+      const z = document.querySelector('table[data-tbl="zalZest"]');
+      const a2 = document.querySelector('table[data-tbl="zalAut"]');
+      if(!z || !a2) return 'brak tabel';
+      const stopka = t => [...t.tFoot.rows[0].cells].map(c => c.textContent.trim());
+      return {zestawow: z.tBodies[0].rows.length, automatow: a2.tBodies[0].rows.length,
+              stopkaZ: stopka(z), stopkaA: stopka(a2),
+              glowy: [z.tHead.rows[0].cells[0].textContent.trim(),
+                      a2.tHead.rows[0].cells[0].textContent.trim()],
+              // Tylko kolumny liczbowe: nazwa zestawu może zawierać cokolwiek,
+              // a pytanie dotyczy formatu LICZB.
+              liczby: [...z.tBodies[0].rows, ...z.tFoot.rows].flatMap(r => [...r.cells].slice(1, 3))
+                        .map(c => c.textContent.trim())}; }""")
+    check('karta rysuje obie tabele: zestawy i automaty',
+          karta != 'brak tabele' and karta['zestawow'] == 2
+          and karta['automatow'] == M, karta)
+    # Dwie tabele o tym samym układzie muszą się różnić nagłówkiem pierwszej kolumny —
+    # inaczej nie wiadomo, co w niej stoi.
+    check('i każda mówi, co stoi w pierwszej kolumnie',
+          karta['glowy'] == ['Zestaw', 'Automat'], karta['glowy'])
+    # Obie stopki liczą te same pieniądze w innym przekroju. To jest kontrola, którą
+    # widzi człowiek: gdyby się rozjechały, coś jest nie tak z danymi.
+    check('obie stopki pokazują tę samą sumę', karta['stopkaZ'][1:] == karta['stopkaA'][1:],
+          (karta['stopkaZ'], karta['stopkaA']))
+    check('w sztukach nie ma złotówek',
+          not any('zł' in t for t in karta['liczby']), karta['liczby'])
+
+    pg.evaluate("() => { SPRZ_ZAL.miara = 'zl'; render(); }"); odswiez(pg, 300)
+    zlote = pg.evaluate("""() => {
+      const z = document.querySelector('table[data-tbl="zalZest"]');
+      const l = [...z.tBodies[0].rows, ...z.tFoot.rows].flatMap(r => [...r.cells].slice(1, 3))
+                  .map(c => c.textContent.trim()).filter(t => t !== '—');
+      return {wszystkie: l.every(t => t.indexOf('zł') >= 0), ile: l.length,
+              // Bez groszy: „22 248,00 zł" łamie wiersz na telefonie na dwie linie.
+              grosze: l.filter(t => /\d,\d\d/.test(t))}; }""")
+    check('przełącznik przestawia na złotówki KAŻDĄ kwotę w tabeli',
+          zlote['wszystkie'] is True and zlote['ile'] >= 4, zlote)
+    check('a kwoty idą bez groszy', zlote['grosze'] == [], zlote)
+
+    pg.evaluate("""() => {
+      const z = window.__zapasZal;
+      DB.loads = z.loads; DB.week = z.week; DB.vending.layout = z.layout;
+      SPRZ = z.sprz; SPRZ_WYK = z.wyk; SPRZ_MIES = z.mies; SPRZ_ZAL = z.zal;
+      active(DB.sets).slice(0, 2).forEach((x, i) => { x.prices = z.ceny[i]; });
+      // Najpierw gasimy tryb serwerowy, potem oddajemy prawdziwy zapis — inaczej
+      // zaległy licznik woła go przez `file://` już po sekcji.
+      SRV.on = z.on; SRV.user = z.user;
+      clearTimeout(SRV.timer); SRV.dirty = false;
+      SRV.pushNow = z.push; SRV.pull = z.pull;
+      delete window.__zapasZal;
+      save(); go('dHome'); }"""); odswiez(pg, 300)
+
     sekcja('ZAKUPY: PLIKI PACZEK GRUPUJĄ SIĘ PO NAZWIE')
     # Import roku to dwanaście paczek, każda z własnym kluczem — i tak właśnie właściciel
     # wskazał je za pierwszym razem: wszystkie naraz. Pierwsza wersja okna brała pierwszy
