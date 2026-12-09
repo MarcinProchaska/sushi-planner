@@ -1749,7 +1749,11 @@ function migrateVending(){
     m.code = (wzor && !zajete.has(wzor.code)) ? wzor.code : kodZNazwy(m.name, zajete);
     zajete.add(m.code);
   });
-  DB.vending = Object.assign({perCol:VEND_PER_COL, slots:VEND_SLOTS, layout:{}}, DB.vending||{});
+  DB.vending = Object.assign({perCol:VEND_PER_COL, slots:VEND_SLOTS, layout:{}, aliasy:{}},
+                             DB.vending||{});
+  // Bazy sprzed 1.120 nie mają mapy nazw z automatu. Pusta mapa znaczy „nic jeszcze
+  // nie wskazano", a nie „nic nie da się wskazać" — brak pola wywracałby zapis aliasu.
+  if(!DB.vending.aliasy || typeof DB.vending.aliasy !== 'object') DB.vending.aliasy = {};
   if(!DB.vending.layout || typeof DB.vending.layout!=='object') DB.vending.layout={};
 }
 /** świeży załadunek: wszystkie szafki z przypisanym zestawem włączone */
