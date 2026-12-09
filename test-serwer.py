@@ -1601,6 +1601,62 @@ try:
           const teraz = document.querySelectorAll('#wykDzien svg.wykres text').length;
           return teraz > 0 && SPRZ_ZAKRES.dzien === 365; }"""))
 
+        # Karta „Z załadunku zeszło" liczy z PLANU TYGODNIA i z prawdziwych wpisów
+        # sprzedaży — czyli z dwóch źródeł, które spotykają się dopiero tutaj.
+        # Okno karty kończy się na dniu POPRZEDNIM, więc wpisy z dzisiaj by jej nie
+        # wypełniły i asercje niżej sprawdzałyby puste kreski.
+        wyslij([{'msgId': '<zal-okno@eldrut>', 'serial': 'SM-0241-26', 'szafki': [1],
+                 'kwota': 61.5, 'czas': teraz - 2 * 86400}])
+        pg.evaluate("() => { SPRZ = null; SPRZ_WYK = null; SPRZ_WYNIK = null; go('sprzedaz'); }")
+        pg.wait_for_timeout(2000)
+        check('karta „Z załadunku zeszło" stoi na ekranie Analiz', pg.evaluate("""() => {
+          const t = document.querySelector('table[data-tbl="zalZest"]');
+          return !!t && !!document.querySelector('table[data-tbl="zalAut"]')
+                 && t.closest('.card').querySelector('h2').textContent
+                      .indexOf('Z załadunku zeszło') >= 0; }"""))
+        # Każdy czynny automat ma swój wiersz, także ten, w którym nic nie zeszło —
+        # zero przy automacie jest tu informacją, a nie powodem do pominięcia wiersza.
+        check('każdy czynny automat ma w niej wiersz', pg.evaluate("""() => {
+          const t = document.querySelector('table[data-tbl="zalAut"]');
+          return t.tBodies[0].rows.length === active(DB.machines).length; }"""))
+        # Procent bez mianownika to dzielenie przez zero. Bez planu tygodnia karta ma
+        # prawo powiedzieć „—", ale nie ma prawa pokazać liczby.
+        check('kolumna „Zeszło" jest albo procentem, albo kreską', pg.evaluate("""() => {
+          const w = ['zalZest', 'zalAut'].flatMap(n => {
+            const t = document.querySelector('table[data-tbl="' + n + '"]');
+            return [...t.tBodies[0].rows, ...t.tFoot.rows]; })
+            // wiersz „nic nie zeszło" ma jedną komórkę na całą szerokość
+            .filter(r => r.cells.length === 4);
+          return w.length > 0 && w.every(r => {
+            const v = r.cells[3].textContent.trim();
+            return v === '—' || /^-?[0-9][0-9  ]*%$/.test(v); }); }"""))
+        check('przełącznik okna przerysowuje kartę', pg.evaluate("""async () => {
+          document.querySelector('[data-zalokno] button[data-v="30"]').click();
+          await new Promise(r => setTimeout(r, 700));
+          const ok = SPRZ_ZAL.okno === 30
+            && document.querySelector('table[data-tbl="zalZest"]').tFoot.rows[0]
+                 .cells[3].textContent.trim().length > 0;
+          document.querySelector('[data-zalokno] button[data-v="7"]').click();
+          await new Promise(r => setTimeout(r, 700));
+          return ok && SPRZ_ZAL.okno === 7; }"""))
+        miara = pg.evaluate("""async () => {
+          document.querySelector('[data-zalmiara] button[data-v="zl"]').click();
+          await new Promise(r => setTimeout(r, 700));
+          const t = document.querySelector('table[data-tbl="zalAut"]');
+          // Kolumna sprzedaży: tu na pewno są liczby, bo wpisy wysłaliśmy wyżej.
+          // Załadunek na tym serwerze bywa pusty — plan tygodnia to osobne dane.
+          const l = [...t.tBodies[0].rows, ...t.tFoot.rows]
+                      .map(r => r.cells[2].textContent.trim())
+                      .filter(v => v !== '—');
+          const ok = SPRZ_ZAL.miara === 'zl' && l.length > 0
+                     && l.every(v => v.indexOf('zł') >= 0);
+          const miara = SPRZ_ZAL.miara;
+          document.querySelector('[data-zalmiara] button[data-v="szt"]').click();
+          await new Promise(r => setTimeout(r, 700));
+          return {ok: ok, l: l, miara: miara, po: SPRZ_ZAL.miara}; }""")
+        check('a przełącznik miary przestawia kolumny na złotówki',
+              miara['ok'] is True and miara['po'] == 'szt', miara)
+
         print('\n== SPRZEDAŻ: KAFELEK I EKRAN ==')
         # Kafelek i ekran karmią się tym samym `/api/sprzedaz`, co Analizy, więc dopiero
         # tutaj — z prawdziwym serwerem i prawdziwymi wpisami — widać, czy liczą.
