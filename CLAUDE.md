@@ -45,7 +45,7 @@ Nigdy nie zapisuj pliku „w ciemno". Jeśli wzorzec nie pasuje dokładnie raz �
 
 | Skrypt | Co sprawdza | Czas |
 |---|---|---|
-| `test-offline.py` | 1626 asercji, Playwright, tryb offline | ~80 s |
+| `test-offline.py` | 1642 asercje, Playwright, tryb offline | ~80 s |
 | `test-serwer.py` | 537 asercji, end-to-end trybu serwerowego, wszystkie trasy API | ~70 s |
 | `test-aktualizacji.sh` | pełny cykl samoaktualizacji na prawdziwym repo git | dłużej |
 
@@ -346,6 +346,17 @@ Do iterowania nad jedną rzeczą: `test-offline.py --do NAZWA_SEKCJI` (≈6 s).
   się przy pierwszej zmianie — a w n8n nie ma testów. Wskazanie robi człowiek w karcie
   „Nierozpoznane", po czym okno samo puszcza `/api/sprzedaz/dopasuj`: sam alias nie zmienia
   niczego, co widać, więc wyglądałby na nieskuteczny.
+- **Workflow z regułą biznesową leży TAKŻE w repozytorium.** Obok
+  `n8n-platnosci-cu20.json` jest dziś `n8n-sprzedaz-arkusz.json`: rozczytanie pola
+  `summary` z logów automatów to reguła, od której zależy każda złotówka utargu,
+  a n8n nie ma testów. Plik jest przy okazji kopią zapasową — 2.09.2026 workflow
+  w n8n znalazł się PUSTY i trzeba było odtwarzać go z historii. **Po każdej zmianie
+  w n8n wyeksportuj plik na nowo**, inaczej test pilnuje wczorajszej reguły.
+- **`truncateData` w odczycie przebiegu n8n KŁAMIE o liczbie pozycji.** Ustawione na 3
+  pokazało „3 sprzedaże z jednego automatu" tam, gdzie naprawdę było 81 z sześciu —
+  i wyglądało to jak zepsuta pętla, więc zdążyłem zacząć ją przebudowywać. Liczby
+  bierz z odczytu BEZ `truncateData` (duży wynik i tak ląduje w pliku, który czyta
+  się `jq`), a `truncateData` zostaw do oglądania kształtu pojedynczej pozycji.
 - **Karta otwarta przed publikacją chodzi na starym kodzie.** Okno Aktualizacji pyta serwera,
   więc pokaże nową wersję, choć plik aplikacji w tej karcie jest sprzed wydania. Objaw:
   funkcja „przestała działać", a w konsoli `typeof nowaFunkcja === 'undefined'`. Zanim
