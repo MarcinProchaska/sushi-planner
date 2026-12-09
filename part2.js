@@ -7316,16 +7316,14 @@ function vSprzedaz(){
     const dop = document.getElementById('sprzDopasuj');
     if(dop) dop.addEventListener('click', async ()=>{
       dop.disabled = true; dop.textContent = 'Dopasowuję…';
-      try{
-        const r = await fetch('/api/sprzedaz/dopasuj', {method: 'POST'});
-        const j = await r.json().catch(()=>({}));
-        SPRZ_WYNIK = !r.ok ? (j.error || ('Błąd ' + r.status))
-          : j.przypisane ? `Przypisano ${j.przypisane} z ${j.sprawdzone} nierozpoznanych sprzedaży.`
-            + (j.zostalo ? ` Zostało ${j.zostalo} — patrz kolumna „Dlaczego".` : '')
-          : `Sprawdzone: ${j.sprawdzone}. Nic się nie zmieniło — dalej brakuje tej samej informacji.`;
-      }catch(e){ SPRZ_WYNIK = 'Brak połączenia z serwerem.'; }
-      SPRZ = null; render();
+      await dopasujSprzedaz();
     });
+
+    // Wskazanie zestawu dla nazwy, której aplikacja nie zna. Po zapisie od razu
+    // puszczamy dopasowanie: alias bez przeliczenia historii nie zmienia niczego,
+    // co widać na ekranie, więc wyglądałby na nieskuteczny.
+    document.querySelectorAll('[data-alias]').forEach(b2 =>
+      b2.addEventListener('click', ()=> oknoAliasuZestawu(b2.dataset.alias)));
   });
 
   /* `SPRZ` niesie DWA miesiące — bieżący i poprzedni — bo kolumny „7 dni" i „30 dni"
@@ -7345,10 +7343,18 @@ function vSprzedaz(){
      więc nie malujemy jej na czerwono; różnica jest informacją, a nie ostrzeżeniem. */
   const cena = (zid)=>{ const s = CALC.set(zid); if(!s) return null;
                         const c = CALC.setCalc(s, 'vending'); return c ? (c.priceGross || 0) : null; };
+  /* Sprzedaż z aplikacji: automat raportuje zero, bo zapłata poszła inną drogą,
+     i kwotę bierzemy z cennika. Taka liczba NIE jest odczytem automatu, więc kolumna
+     „Różnica" dla niej z definicji wyjdzie zero — i trzeba powiedzieć, ilu pozycji
+     to dotyczy, bo inaczej zgodność cennika z utargiem wyglądałaby na dowód. */
+  const zCennika = znane.filter(w=>w.zCennika).length;
   const sumaEldrut = znane.reduce((a,w)=>a + (w.kwota || 0), 0);
   const sumaCennik = znane.reduce((a,w)=>a + (cena(w.zestaw) || 0), 0);
 
-  const grupuj = (klucz)=>{
+  /* NIE `grupuj` — tak nazywa się globalny formater liczb i lokalna nazwa go tu
+     przykrywała. Każde `grupuj(123)` dopisane w tej funkcji wołało tę strzałkę
+     i wywracało render na „klucz is not a function", w miejscu bez związku z przyczyną. */
+  const wgKlucza = (klucz)=>{
     const g = {};
     znane.forEach(w=>{ const k = klucz(w); if(!k) return;
       const x = g[k] || (g[k] = {n:0, eldrut:0, cennik:0});
@@ -7359,8 +7365,8 @@ function vSprzedaz(){
      ale na tyle, żeby o tym napisać. Milczenie znaczyłoby, że liczby są dokładniejsze,
      niż są naprawdę. */
   const zbiorcze = wpisy.filter(w=>Array.isArray(w.szafki) && w.szafki.length > 1);
-  const wgAutomatu = grupuj(w=>w.maszyna);
-  const wgZestawu = grupuj(w=>w.zestaw);
+  const wgAutomatu = wgKlucza(w=>w.maszyna);
+  const wgZestawu = wgKlucza(w=>w.zestaw);
 
   // Ile szafek załadowaliśmy w tym miesiącu — do zestawienia z tym, ile z nich zeszło.
   const zaladowane = {};
@@ -7447,7 +7453,8 @@ function vSprzedaz(){
     <div class="tile"><div class="lab">Wg cennika</div><div class="val num">${zl(sumaCennik)}</div>
       <div class="sub2">tyle miało wpłynąć</div></div>
     <div class="tile"><div class="lab">Wg automatów</div><div class="val num">${zl(sumaEldrut)}</div>
-      <div class="sub2">tyle zaraportowały</div></div>
+      <div class="sub2">${zCennika ? 'w tym ' + zCennika + ' z cennika — automat podał zero'
+        : 'tyle zaraportowały'}</div></div>
     <div class="tile"><div class="lab">Różnica</div>
       <div class="val num">${zl(sumaEldrut - sumaCennik)}</div>
       <div class="sub2">rabaty i zmiany cen</div></div>
@@ -7546,6 +7553,15 @@ function vSprzedaz(){
     <div class="hint" style="margin-bottom:10px">Te sprzedaże naprawdę się wydarzyły i pieniądze
       wpłynęły — nie umiemy tylko powiedzieć, czego dotyczą. Nie wyrzucamy ich; najczęstsza
       przyczyna to brak numeru seryjnego przy automacie albo szafka bez przypisanego zestawu.</div>
+    ${(() => { const nn = nieznaneNazwy(); return nn.length ? `<div class="tw"
+      style="margin-bottom:12px"><table data-tbl="sprzNazwy"><thead><tr>
+      <th>Nazwa z automatu</th><th class="r">Sprzedaży</th><th class="r">Kwota</th>
+      <th class="r"></th></tr></thead><tbody>${nn.map(g=>`<tr>
+      <td>${esc(g.nazwa)}</td>
+      <td class="r num">${grupuj(g.ile)}</td>
+      <td class="r num">${g.kwota ? zl(g.kwota) : '<span class="mut">—</span>'}</td>
+      <td class="r">${canEdit() ? `<button class="btn sm" data-alias="${esc(g.nazwa)}"
+        >Wskaż zestaw</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''; })()}
     <div class="tw"><table data-tbl="sprzNiezn"><thead><tr><th>Kiedy</th><th>Numer seryjny</th>
       <th class="r">Szafka</th><th class="r">Kwota</th><th>Dlaczego</th>
     </tr></thead><tbody>${nieznane.sort((a,b)=>b.czas - a.czas).slice(0,50).map(w=>`<tr>
@@ -7554,6 +7570,68 @@ function vSprzedaz(){
       <td class="r num">${w.szafka == null ? '—' : w.szafka}</td>
       <td class="r num">${w.kwota == null ? '—' : zl(w.kwota)}</td>
       <td class="mut small">${esc(w.nieznane)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
+}
+
+/** Przelicz nierozpoznane sprzedaże jeszcze raz — wspólne dla przycisku i aliasu. */
+async function dopasujSprzedaz(){
+  try{
+    const r = await fetch('/api/sprzedaz/dopasuj', {method: 'POST'});
+    const j = await r.json().catch(()=>({}));
+    SPRZ_WYNIK = !r.ok ? (j.error || ('Błąd ' + r.status))
+      : j.przypisane ? `Przypisano ${j.przypisane} z ${j.sprawdzone} nierozpoznanych sprzedaży.`
+        + (j.zostalo ? ` Zostało ${j.zostalo} — patrz kolumna „Dlaczego".` : '')
+      : `Sprawdzone: ${j.sprawdzone}. Nic się nie zmieniło — dalej brakuje tej samej informacji.`;
+  }catch(e){ SPRZ_WYNIK = 'Brak połączenia z serwerem.'; }
+  SPRZ = null; render();
+}
+
+/** Nazwy z automatu, których nie umiemy przypisać — zgrupowane, bo decyzja dotyczy
+    NAZWY, a nie pojedynczej sprzedaży. Jedno wskazanie naprawia wszystkie jej wystąpienia. */
+function nieznaneNazwy(){
+  const wg = {};
+  Object.keys(SPRZ || {}).forEach(k=>{
+    const w = SPRZ[k];
+    if(!w || !w.nieznane || w.zestaw) return;
+    const nazwa = String(w.nazwa || '').trim();
+    if(!nazwa) return;
+    const klucz = nazwa.toLowerCase();
+    const g = wg[klucz] || (wg[klucz] = {nazwa: nazwa, ile: 0, kwota: 0});
+    g.ile++; g.kwota += w.kwota || 0;
+  });
+  return Object.keys(wg).map(k=>wg[k]).sort((a, b)=>b.ile - a.ile);
+}
+
+/** Okno: ta nazwa z automatu to ten zestaw.
+
+    Lista jest ZAMKNIĘTA — zestaw musi istnieć w bazie, nie da się go tu wymyślić.
+    Zapis idzie do `DB.vending.aliasy`, czyli do BAZY, a nie do automatyzacji w n8n:
+    ta sama reguła w dwóch miejscach rozjechałaby się przy pierwszej zmianie karty. */
+function oknoAliasuZestawu(nazwa){
+  if(!canEdit() || !nazwa) return;
+  const zestawy = active(DB.sets);
+  if(!zestawy.length) return;
+  openDlg('Czego dotyczy „' + esc(nazwa) + '"?', `
+    <div class="hint" style="margin-bottom:10px">Automat zapisał tę nazwę przy sprzedaży,
+      a w bazie nie ma zestawu, który by się tak nazywał — najczęściej dlatego, że karta
+      zmieniła nazwy, a sprzedaż jest sprzed zmiany. Wskaż, o który zestaw chodziło.</div>
+    <label class="f">Zestaw</label>
+    ${combo('alZestaw', 'Wybierz zestaw')}
+    <div class="hint" style="margin-top:10px">Wskazanie zapisuje się w bazie i obejmuje
+      <b>wszystkie</b> sprzedaże pod tą nazwą — także te sprzed miesięcy.</div>`,
+    [{label: 'Zapisz', cls: 'pri', fn: async ()=>{
+       const zid = val('alZestaw');
+       if(!zid) return false;
+       if(!DB.vending.aliasy || typeof DB.vending.aliasy !== 'object') DB.vending.aliasy = {};
+       DB.vending.aliasy[nazwa.trim().toLowerCase()] = zid;
+       save();
+       // Zapis bazy i przeliczenie to dwa różne żądania; przeliczenie ma zobaczyć
+       // już zapisany alias, więc czekamy na zapis, zanim je puścimy.
+       if(SRV.on) await SRV.pushNow();
+       await dopasujSprzedaz();
+     }},
+     {label: 'Anuluj'}],
+    ()=>{ fillCombo('alZestaw', zestawy.map(z=>({v: z.id, l: z.name || z.id})), '',
+                    null, {puste: true}); });
 }
 
 /* ============================================================================
