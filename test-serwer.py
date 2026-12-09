@@ -1152,6 +1152,124 @@ try:
         check('zestaw też stoi, gdzie stał',
               plik['<a@eldrut>'].get('zestaw') == zestaw, plik['<a@eldrut>'])
 
+        # --- sprzedaż z aplikacji: automat raportuje zero, cena idzie z cennika ---
+        # Zestaw wyjechał, a zapłata poszła inną drogą — przez aplikację — więc automat
+        # raportuje 0. Pieniądze są prawdziwe, tylko ich nie widział. W trzy miesiące
+        # takich sprzedaży było 43, każda przy wierszu `Payment: null`.
+        nazwaZ = pg.evaluate("() => DB.sets[0].name")
+        CENA = 83.9
+        pg.evaluate(f"""async () => {{
+          const st = await (await fetch('/api/data')).json();
+          st.data.machines[2].serial = 'SM-0241-26';
+          st.data.sets[0].prices = Object.assign({{}}, st.data.sets[0].prices,
+                                                 {{vending: {CENA}}});
+          st.data.vending.aliasy = {{}};
+          await fetch('/api/data', {{method:'PUT', headers:{{'Content-Type':'application/json'}},
+            body: JSON.stringify({{rev: st.rev, data: st.data}})}});
+        }}""")
+        # Bezpośredni PUT podbija `rev` ZA PLECAMI strony: bez dociągnięcia zapis
+        # zrobiony z ekranu (tu: wskazanie nazwy) dostaje 409 i po cichu nie wchodzi.
+        pg.evaluate("async () => { await SRV.pull(); }")
+        pg.wait_for_timeout(400)
+        maszyna2 = pg.evaluate("() => DB.machines[2].id")
+
+        wyslij([{'msgId': '<z0@ark>', 'serial': 'SM-0241-26', 'szafka': 4, 'kwota': 0,
+                 'czas': teraz, 'nazwa': nazwaZ}])
+        wyslij([{'msgId': '<z1@ark>', 'serial': 'SM-0241-26', 'szafka': 4, 'kwota': 30.9,
+                 'czas': teraz, 'nazwa': nazwaZ}])
+        plik = json.load(open(f'{DATA}/sprzedaz-{ym}.json', encoding='utf-8'))
+        check('sprzedaż bez kwoty dostaje cenę z cennika',
+              plik['<z0@ark>'].get('kwota') == CENA, plik['<z0@ark>'])
+        # Liczba, której nie podał automat, nie może udawać jego odczytu — inaczej
+        # nie dałoby się ich potem policzyć osobno ani sprawdzić, ile ich było.
+        check('i mówi wprost, że to nie jest odczyt automatu',
+              plik['<z0@ark>'].get('zCennika') is True, plik['<z0@ark>'])
+        check('kwota od automatu zostaje nietknięta',
+              plik['<z1@ark>'].get('kwota') == 30.9
+              and 'zCennika' not in plik['<z1@ark>'], plik['<z1@ark>'])
+
+        # --- nazwa z automatu, której nie ma w bazie ---
+        # Automaty przeszły przez dwie epoki nazw. Dopasowanie po przedrostku radzi sobie
+        # z pisownią, ale nie z przemianowaniem całej karty — bo to nie jest pytanie
+        # o tekst, tylko o to, co właściciel wtedy sprzedawał.
+        wyslij([{'msgId': '<z2@ark>', 'serial': 'SM-0241-26', 'szafka': 99, 'kwota': 0,
+                 'czas': teraz, 'nazwa': 'Kona Sake'}])
+        wyslij([{'msgId': '<z3@ark>', 'serial': 'SM-0241-26', 'szafka': 99, 'kwota': 30.9,
+                 'czas': teraz, 'nazwa': 'Kona Sake'}])
+        plik = json.load(open(f'{DATA}/sprzedaz-{ym}.json', encoding='utf-8'))
+        check('nazwa spoza bazy nie przepada, tylko czeka na wskazanie',
+              plik['<z2@ark>'].get('nieznane') == 'szafka bez przypisanego zestawu',
+              plik['<z2@ark>'])
+        check('i bez zestawu nie ma skąd wziąć ceny',
+              not plik['<z2@ark>'].get('kwota')
+              and 'zCennika' not in plik['<z2@ark>'], plik['<z2@ark>'])
+        check('a nazwa z automatu zostaje zapisana — to z niej bierze się wskazanie',
+              plik['<z2@ark>'].get('nazwa') == 'Kona Sake', plik['<z2@ark>'])
+
+        # Wskazanie robi CZŁOWIEK na ekranie, więc i test idzie tą drogą — inaczej
+        # sprawdzalibyśmy regułę, do której nikt nie ma jak dojść.
+        # Ekran dociąga sprzedaż z serwera i dopiero potem się przerysowuje — czekamy
+        # na tabelę, a nie na zegarek. Z wpisaną pauzą ten test łapał stan „Wczytuję
+        # sprzedaż…" i wyglądało to na brak tabeli, a nie na niedoczekanie.
+        pg.evaluate("() => { SPRZ = null; SPRZ_WYNIK = null; go('sprzedaz'); }")
+        pg.wait_for_selector('table[data-tbl="sprzNazwy"]', timeout=15000)
+        nazwy = pg.evaluate("""() => {
+          const t = document.querySelector('table[data-tbl="sprzNazwy"]');
+          if(!t) return {blad: 'brak tabeli nazw'};
+          const r = [...t.tBodies[0].rows].map(x => [...x.cells].map(c => c.textContent.trim()));
+          return {wierszy: r.length, pierwszy: r[0],
+                  przycisk: !!t.querySelector('[data-alias="Kona Sake"]')}; }""")
+        # Decyzja dotyczy NAZWY, nie pojedynczej sprzedaży — dwie sprzedaże pod tą samą
+        # nazwą to jeden wiersz i jedno kliknięcie, a nie dwa.
+        check('nierozpoznane nazwy stoją zgrupowane, z liczbą sprzedaży',
+              'blad' not in nazwy and nazwy['wierszy'] == 1
+              and nazwy['pierwszy'][0] == 'Kona Sake' and nazwy['pierwszy'][1] == '2'
+              and nazwy['przycisk'] is True, nazwy)
+        # Kwota wzięta z cennika z definicji zgadza się z cennikiem, więc kolumna
+        # „Różnica" dla niej wyjdzie zero. Gdyby ekran o tym milczał, zgodność utargu
+        # z cennikiem wyglądałaby na dowód, że wszystko się zgadza.
+        check('ekran mówi, ile kwot wzięto z cennika zamiast z automatu', pg.evaluate(
+              """() => [...document.querySelectorAll('.tiles .tile')]
+                   .some(t => (t.querySelector('.lab')||{}).textContent === 'Wg automatów'
+                         && /z cennika/.test(t.textContent))"""))
+        pg.click('[data-alias="Kona Sake"]')
+        pg.wait_for_timeout(400)
+        check('okno wskazania ma ZAMKNIĘTĄ listę zestawów — zestawu nie da się wymyślić',
+              pg.evaluate("""() => {
+                const l = (COMBO.alZestaw || {}).lista || [];
+                return l.length === active(DB.sets).length
+                       && l.every(o => active(DB.sets).some(z => z.id === o.v)); }"""))
+        pg.click('#alZestaw_q')
+        pg.fill('#alZestaw_q', nazwaZ)
+        pg.wait_for_timeout(300)
+        pg.locator('#alZestaw_p .opt').first.click()
+        pg.wait_for_timeout(200)
+        pg.click('#dlgFoot button:has-text("Zapisz")')
+        pg.wait_for_timeout(1800)
+        alias = pg.evaluate("""async () => {
+          const st = await (await fetch('/api/data')).json();
+          return st.data.vending.aliasy || {}; }""")
+        check('wskazanie zapisuje się w bazie, pod nazwą z automatu małymi literami',
+              alias.get('kona sake') == zestaw, alias)
+        # Sam alias nie zmienia niczego, co widać — dlatego okno od razu puszcza
+        # przeliczenie historii, a odpowiedź staje pod paskiem miesiąca.
+        dopA = pg.evaluate("() => SPRZ_WYNIK || ''")
+        plik = json.load(open(f'{DATA}/sprzedaz-{ym}.json', encoding='utf-8'))
+        check('wskazanie nazwy przypisuje zestaw całej jej historii naraz',
+              'Przypisano 2' in dopA
+              and plik['<z2@ark>'].get('zestaw') == zestaw
+              and plik['<z3@ark>'].get('zestaw') == zestaw, (dopA, plik['<z2@ark>']))
+        check('automat też, bo numer dalej stoi przy tym samym',
+              plik['<z2@ark>'].get('maszyna') == maszyna2, plik['<z2@ark>'])
+        check('i dopiero teraz dopisuje się cena z cennika',
+              plik['<z2@ark>'].get('kwota') == CENA
+              and plik['<z2@ark>'].get('zCennika') is True, plik['<z2@ark>'])
+        # Raz zapisana kwota z automatu jest ODCZYTEM i cennik nie ma prawa jej ruszyć,
+        # nawet gdy przy okazji uzupełniamy zestaw.
+        check('ale kwoty, którą podał automat, cennik nie nadpisuje',
+              plik['<z3@ark>'].get('kwota') == 30.9
+              and 'zCennika' not in plik['<z3@ark>'], plik['<z3@ark>'])
+
         check('pracownik nie dopasuje', pgA.evaluate(
               "async () => (await fetch('/api/sprzedaz/dopasuj', {method:'POST'})).status") == 403)
         check('podgląd też nie', pg3.evaluate(
@@ -1165,6 +1283,53 @@ try:
             body: JSON.stringify({{rev: st.rev, data: st.data}})}});
         }}""")
         pg.wait_for_timeout(400)
+
+        # --- cięcie historii od dnia: sushi sprzedaz --wyczysc --od ---
+        # Zmiana źródła sprzedaży znaczy ponowny import tego samego okresu, a ten sam
+        # zakup z dwóch źródeł ma dwa różne klucze — bez wycięcia wszedłby podwójnie.
+        # Ciąć trzeba po DNIU, nie po pliku: arkusz logów sięga 10.09, a historia z maili
+        # dalej wstecz, więc skasowanie całego września zabrałoby dziewięć dni, których
+        # nie ma skąd odtworzyć. Robimy to na osobnym katalogu, żeby nie ruszać danych,
+        # na których stoi reszta sekcji.
+        import shutil
+        KAT_OD = '/tmp/sp-od'
+        shutil.rmtree(KAT_OD, ignore_errors=True)
+        os.makedirs(KAT_OD)
+        proby = {
+            'stara':  {'czas': int(time.mktime((2026, 9, 5, 12, 0, 0, 0, 0, -1))), 'kwota': 1},
+            'graniczna': {'czas': int(time.mktime((2026, 9, 10, 0, 1, 0, 0, 0, -1))), 'kwota': 2},
+            'nowa':   {'czas': int(time.mktime((2026, 9, 30, 20, 0, 0, 0, 0, -1))), 'kwota': 3},
+            'bezczasu': {'kwota': 4}}
+        io.open(KAT_OD + '/sprzedaz-2026-09.json', 'w', encoding='utf-8').write(
+            json.dumps(proby, ensure_ascii=False))
+        wy = subprocess.run([sys.executable, f'{BASE}/server.py', 'sprzedaz',
+                             '--wyczysc', '--od', '2026-09-10'],
+                            capture_output=True, text=True, timeout=60,
+                            env=dict(os.environ, SUSHI_DATA=KAT_OD))
+        zostalo = json.load(io.open(KAT_OD + '/sprzedaz-2026-09.json', encoding='utf-8'))
+        check('cięcie zostawia dni sprzed granicy',
+              'stara' in zostalo and 'graniczna' not in zostalo
+              and 'nowa' not in zostalo, (sorted(zostalo), wy.stdout))
+        # Wpisu bez czasu nie da się przypisać do dnia. Wycięcie go „na wszelki wypadek"
+        # byłoby skasowaniem danych na podstawie niewiedzy.
+        check('a wpis bez czasu zostaje, bo nie wiadomo, z którego jest dnia',
+              'bezczasu' in zostalo, sorted(zostalo))
+        kopie = [k for k in os.listdir(KAT_OD + '/backup') if k.startswith('sprzedaz-')]
+        wkopii = json.load(io.open(KAT_OD + '/backup/' + kopie[0] + '/sprzedaz-2026-09.json',
+                                   encoding='utf-8')) if kopie else {}
+        check('a wycięte leżą w kopii, nie w koszu',
+              sorted(wkopii) == ['graniczna', 'nowa'], (kopie, sorted(wkopii)))
+        check('i konsola mówi, ile czego',
+              '2' in wy.stdout and '2026-09-10' in wy.stdout, wy.stdout)
+        zly = subprocess.run([sys.executable, f'{BASE}/server.py', 'sprzedaz',
+                              '--wyczysc', '--od', '10.09.2026'],
+                             capture_output=True, text=True, timeout=60,
+                             env=dict(os.environ, SUSHI_DATA=KAT_OD))
+        check('zły format dnia nic nie rusza',
+              'RRRR-MM-DD' in zly.stdout
+              and 'stara' in json.load(io.open(KAT_OD + '/sprzedaz-2026-09.json',
+                                               encoding='utf-8')), zly.stdout)
+        shutil.rmtree(KAT_OD, ignore_errors=True)
 
         # Eksport ma się tłumaczyć sam: same numery seryjne i identyfikatory zestawów
         # nic nie znaczą bez listy automatów i układu szafek.
