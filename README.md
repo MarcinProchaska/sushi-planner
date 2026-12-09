@@ -965,6 +965,36 @@ problemu pod dywan.
 n8n uwierzytelnia się **kluczem w nagłówku** (`sushi token`), nie kontem: nie jest człowiekiem,
 nie ma nazwiska w grafiku i nie ma po co dawać mu sesji.
 
+#### Sprzedaż z aplikacji i nazwy zestawów z automatu (1.120.0)
+
+Przygotowanie pod przełączenie źródła sprzedaży z Gmaila na arkusz logów automatów
+(projekt: `claude/projekt-sprzedaz-z-arkusza.md`). Trzy rzeczy, których wcześniej nie było:
+
+- **Sprzedaż bez kwoty dostaje cenę z cennika.** Automat raportuje `0` i `Payment: null`
+  wtedy, gdy zestaw wyjechał, a zapłata poszła inną drogą — przez aplikację. W logu
+  za wrzesień i październik 2026 takich sprzedaży jest 43. Pieniądze są prawdziwe, tylko
+  automat ich nie widział, więc kwotę bierzemy z cennika kanału Vending i **znaczymy ją**
+  (`zCennika`). Kafelek „Wg automatów" pisze, ilu pozycji to dotyczy: taka kwota z definicji
+  zgadza się z cennikiem, a zgodność, która bierze się z tego, że sami ją wpisaliśmy, nie
+  jest dowodem niczego. **Kwoty podanej przez automat cennik nie nadpisuje** — uzupełnia
+  się tylko pustą.
+- **Nazwy zestawów z automatu można wskazać ręcznie.** Automaty przeszły przez dwie epoki
+  nazw („Duży mieszany 32 szt" i „Naka Yaki"), a w każdej jest po kilka pisowni. Dopasowanie
+  po przedrostku radzi sobie z pisownią, ale nie z przemianowaniem całej karty — bo to nie
+  jest pytanie o tekst, tylko o to, co właściciel wtedy sprzedawał. W karcie „Nierozpoznane"
+  nazwy stoją **zgrupowane** (jedna decyzja na nazwę, nie na sprzedaż) z przyciskiem
+  „Wskaż zestaw"; lista zestawów jest zamknięta. Wskazanie ląduje w `DB.vending.aliasy`,
+  czyli w bazie — nie w n8n, gdzie ta sama reguła rozjechałaby się przy pierwszej zmianie
+  karty i gdzie nie pilnuje jej żaden test. Po zapisie okno samo puszcza dopasowanie
+  historii: sam alias nie zmienia niczego, co widać.
+- **`sushi sprzedaz --wyczysc --od RRRR-MM-DD`** wycina sprzedaż od podanego dnia w górę,
+  a wcześniejszą zostawia. Zmiana źródła znaczy ponowny import tego samego okresu, a ten sam
+  zakup z dwóch źródeł ma dwa różne klucze i wszedłby podwójnie. Ciąć trzeba po **dniu**,
+  nie po pliku: arkusz logów sięga 10.09.2026, a historia z maili dalej wstecz, więc
+  skasowanie całego września zabrałoby dziewięć dni, których nie ma skąd odtworzyć. Wpis
+  bez czasu zostaje — nie da się go przypisać do dnia, a wycięcie „na wszelki wypadek"
+  byłoby kasowaniem danych na podstawie niewiedzy. Wycięte wpisy lądują w kopii.
+
 #### „Dopasuj ponownie"
 
 Numer seryjny bywa wpisany do automatu **później**, niż przyszła pierwsza sprzedaż z tego
@@ -3159,7 +3189,7 @@ w `rysuj()`. Test na to jest w sekcji **GRAFIK: PORZĄDKI I ODPORNOŚĆ**.
 ```bash
 pip install playwright && playwright install chromium
 python3 test-offline.py        # 1626 asercji — silnik, widoki, wydruki, grafik, język wizualny  (~75 s)
-python3 test-serwer.py         # 518 asercji — logowanie, poziomy uprawnień, konflikty, PDF, zapisy  (~50 s)
+python3 test-serwer.py         # 537 asercji — logowanie, poziomy uprawnień, konflikty, PDF, zapisy  (~50 s)
 bash    test-aktualizacji.sh   #  28 asercji — pełny cykl aktualizacji i wycofania
 ```
 
