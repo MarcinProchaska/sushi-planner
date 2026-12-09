@@ -1301,6 +1301,53 @@ wędruje przez maile, pendrive'y i Windows.
 Sprzedaż **bez rozpoznanego automatu** nie wchodzi do żadnej kolumny. Gdy takie sprzedaże są,
 pod tabelą staje zdanie, ile ich jest — milczenie znaczyłoby, że liczby są kompletne.
 
+#### Z załadunku zeszło — plan kontra kasa (1.122.0)
+
+Ostatnia karta ekranu Analiz odpowiada na pytanie, którego nie zadaje żadna inna liczba
+w aplikacji: **ile towaru postawiliśmy w automatach i jaka jego część znalazła kupca.**
+Sama sprzedaż mówi, ile wpłynęło; dopiero zestawiona z załadunkiem mówi, czy to dużo.
+
+```
+Zestaw            Załadowano   Sprzedano   Zeszło
+Zestaw 7                 126          54      43%
+Zestaw 3                  84          71      85%
+Razem                    210         125      60%
+```
+
+**Dwie tabele, ten sam rachunek w innym przekroju**: po zestawach („czego ładować więcej")
+i po automatach („gdzie towar stoi na darmo"). Stopki obu muszą dać tę samą liczbę — to
+kontrola, którą widzi człowiek: rozjazd znaczy, że jakaś sprzedaż ma zestaw bez automatu
+albo odwrotnie.
+
+**Dwa okna i dwie miary.** Okno — 7 albo 30 dni — i miara: sztuki albo złotówki. Sztuka to
+jedna szafka: tyle pudełek postawiliśmy, tyle z nich zeszło. Złotówki po lewej idą
+**z cennika** kanału Vending (bo załadunek nie ma kwoty — to plan, nie transakcja), po
+prawej to, co naprawdę wpłynęło; różnicę robią kody rabatowe, więc procent kwotowy wychodzi
+niżej niż ilościowy i tak ma być.
+
+**Okno kończy się na dniu poprzednim**, jak oba okna porównawcze na Pulpicie. Towar stoi
+w automacie od rana, a sprzedaje się do wieczora: dzień bieżący zaniżałby procent tym
+mocniej, im wcześniej się patrzy, i ta sama karta mówiłaby o ósmej coś innego niż
+o dwudziestej.
+
+**Załadunek liczy się dzień po dniu z planu tygodnia**, a nie z tego, co kierowca naprawdę
+włożył — tego nigdzie nie zapisujemy. Dzień bez przypisanego załadunku **nie wchodzi ani do
+licznika, ani do mianownika**, a karta podaje, ile dni z załadunkiem złożyło się na wynik.
+Zero w mianowniku dzieliłoby przez zero; pełny automat kłamałby o towarze, którego tam nie
+było. Dlatego wiersz bez załadunku pokazuje **kreskę, nie 0%**: „nic nie zeszło" i „nie było
+czego sprzedawać" to dwie różne rzeczy.
+
+**Ponad 100% znaczy, że szafkę uzupełniono w ciągu dnia.** Nie jest to błąd ani wynik do
+poprawienia — jest to jedyny sygnał, że plan tygodnia jest w tym miejscu za ciasny.
+
+**Zestaw bez ani jednej sprzedaży zostaje w tabeli z zerem.** Jego zero jest tu
+najciekawszą liczbą; pominięty wiersz wyglądałby na towar, którego nie ładujemy.
+
+Jedno zastrzeżenie karta mówi wprost: **rozbicie na zestawy idzie po układzie szafek
+obowiązującym dziś**, bo historii układu nie trzymamy. Przy oknie trzydziestu dni układ mógł
+się w międzyczasie zmienić — suma po automatach jest wtedy dokładna, a podział na zestawy
+przybliżony.
+
 ### Zakupy: faktury z KSeF
 
 Ceny składników wpisywało się ręcznie z faktur — raz na kilka miesięcy, przy okazji audytu.
