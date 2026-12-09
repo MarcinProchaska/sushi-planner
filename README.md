@@ -965,6 +965,39 @@ problemu pod dywan.
 n8n uwierzytelnia się **kluczem w nagłówku** (`sushi token`), nie kontem: nie jest człowiekiem,
 nie ma nazwiska w grafiku i nie ma po co dawać mu sesji.
 
+#### Źródłem sprzedaży jest arkusz logów, nie Gmail (1.121.0)
+
+Automaty raportowały sprzedaż mailem i tak trafiała ona do aplikacji od 1.77.0. Od tej
+wersji czyta się ją z **arkusza logów** (`LOGI`, zakładka na automat) — tego samego,
+z którego liczy się miesięczne zestawienie zestawów. Powód jest jeden i wystarczający:
+**w logu stoi prawdziwa nazwa zestawu**, a w mailu jej nie ma. Przy okazji znika kilka
+rzeczy, które były problemem:
+
+- Arkusz jest **stanem, nie strumieniem**. Mail raz przeczytany i zdjęty ze skrzynki nie
+  wróci; arkusz można przepuścić dziesięć razy i wyjdzie to samo. Awaria importu przestaje
+  znaczyć utratę danych, a przebieg bierze po prostu ostatnie trzy dni i pozwala kluczowi
+  odbić powtórki.
+- **Nie ma już sprzedaży z kilku szafek naraz.** W mailach zdarzał się temat „z szafek 1, 15"
+  — jeden klient, jedna kwota, dwa zestawy — i podział kwoty czekał na decyzję. W arkuszu
+  takiego wiersza nie ma ani jednego: jeden wiersz to jedna szafka.
+- **Czas ma sekundy.** Maile dawały minuty, więc dwie sprzedaże z tej samej minuty, tej samej
+  szafki i za tę samą kwotę były nie do odróżnienia.
+
+Kwota zapisuje się w logu na **trzy sposoby** — `for 30.9 null`, `for 63.9` i `for 0 zł` —
+i wzorzec łapie wszystkie trzy. Trzeci to sprzedaż opłacona przez aplikację (patrz niżej).
+Klucz przeciw duplikatom to `ark:<numer seryjny>:<czas co do sekundy>:<szafka>`. Kwoty w nim
+**nie ma celowo**: poprawiona kwota weszłaby wtedy jako druga sprzedaż zamiast odbić się jako
+powtórzenie. Jedna szafka otwiera się w danej sekundzie raz, więc ta trójka jest unikalna
+z fizyki, a nie z umowy.
+
+Workflow leży w `n8n-sprzedaz-arkusz.json` — w repozytorium, nie tylko w n8n. Sekcja
+**SPRZEDAŻ Z ARKUSZA** w `test-offline.py` wyciąga z niego kod węzła i puszcza go na
+fikstrurach w przeglądarce: trzy warianty kwoty, przecinek dziesiętny, stara nazwa
+z myślnikiem, „null" w miejscu nazwy, dwie sprzedaże z jednej minuty, przeliczenie czasu
+zimą i latem oraz wiersz, którego nie da się rozczytać. Ta ostatnia asercja pilnuje reguły,
+która kosztowała kiedyś cztery maile zniknięte bez śladu: **cichy `continue` w pętli jest
+tym samym błędem, co wyjątek połknięty w `try`**.
+
 #### Sprzedaż z aplikacji i nazwy zestawów z automatu (1.120.0)
 
 Przygotowanie pod przełączenie źródła sprzedaży z Gmaila na arkusz logów automatów
@@ -3188,7 +3221,7 @@ w `rysuj()`. Test na to jest w sekcji **GRAFIK: PORZĄDKI I ODPORNOŚĆ**.
 
 ```bash
 pip install playwright && playwright install chromium
-python3 test-offline.py        # 1626 asercji — silnik, widoki, wydruki, grafik, język wizualny  (~75 s)
+python3 test-offline.py        # 1642 asercje — silnik, widoki, wydruki, grafik, język wizualny  (~75 s)
 python3 test-serwer.py         # 537 asercji — logowanie, poziomy uprawnień, konflikty, PDF, zapisy  (~50 s)
 bash    test-aktualizacji.sh   #  28 asercji — pełny cykl aktualizacji i wycofania
 ```
