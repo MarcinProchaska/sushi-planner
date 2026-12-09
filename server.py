@@ -2348,12 +2348,23 @@ def dopasuj_sprzedaz(data):
                 continue
             wynik['sprawdzone'] += 1
             maszyna = _maszyna_po_numerze(data, w.get('serial'))
-            zid = w.get('zestaw') or szafki.get(str(w.get('szafka')))
+            # Nazwa przed układem szafek — tak samo jak przy przyjęciu. Dzięki temu
+            # wskazanie aliasu i kliknięcie „Dopasuj ponownie" naprawia całą historię
+            # tej nazwy naraz, a nie tylko sprzedaże, które akurat trafiły w swoją szafkę.
+            zid = (w.get('zestaw') or _zestaw_po_nazwie(data, w.get('nazwa'))
+                   or szafki.get(str(w.get('szafka'))))
             if not (maszyna and zid):
                 wynik['zostalo'] += 1
                 continue
             w['maszyna'] = maszyna.get('id')
             w['zestaw'] = zid
+            # Kwoty uzupełniamy tylko tam, gdzie jej nie ma — raz zapisana kwota
+            # z automatu jest odczytem i nie wolno jej nadpisać cennikiem.
+            if not w.get('kwota'):
+                z_cennika = cennik_zestawu(data, zid)
+                if z_cennika:
+                    w['kwota'] = z_cennika
+                    w['zCennika'] = True
             del w['nieznane']
             zmiana += 1
         if zmiana:
@@ -2375,6 +2386,46 @@ def _numer(s):
     return str(s or '').replace(' ', '').upper().strip('-–—_.,;:')
 
 
+def cennik_zestawu(data, zid):
+    """Cena katalogowa zestawu w kanale VENDING, brutto.
+
+    Automat sprzedaje w vendingu i nigdzie indziej, więc kanał nie jest tu wyborem.
+    Ceny sprzedaży w tej aplikacji są zawsze brutto — i taka też jest kwota, którą
+    automat raportuje przy zwykłej sprzedaży, więc jedno z drugim się zgadza.
+    """
+    for z in (data.get('sets') or []):
+        if z.get('id') == zid:
+            try:
+                c = float(((z.get('prices') or {}).get('vending')))
+            except (TypeError, ValueError):
+                return None
+            return round(c, 2) if c > 0 else None
+    return None
+
+
+def _aliasy_zestawow(data):
+    """Nazwa z automatu -> identyfikator zestawu, wskazana ręcznie przez właściciela.
+
+    Automaty przeszły przez dwie epoki nazw („Duży mieszany 32 szt" i „Naka Yaki"),
+    a w obrębie każdej jest po kilka pisowni tej samej rzeczy. Dopasowanie po przedrostku
+    radzi sobie z pisownią, ale nie z przemianowaniem całej karty — i nie ma jak sobie
+    poradzić, bo to nie jest pytanie o tekst, tylko o to, co właściciel wtedy sprzedawał.
+
+    Mapa mieszka w BAZIE, nie w n8n: ta sama reguła w dwóch miejscach rozjeżdża się przy
+    pierwszej zmianie karty, a tutaj pilnują jej testy i poprawia ją człowiek bez wchodzenia
+    w automatyzację.
+    """
+    sur = ((data.get('vending') or {}).get('aliasy') or {})
+    if not isinstance(sur, dict):
+        return {}
+    gotowe = {}
+    for k, v in sur.items():
+        klucz = ' '.join(str(k or '').lower().split())
+        if klucz and v:
+            gotowe[klucz] = v
+    return gotowe
+
+
 def _zestaw_po_nazwie(data, nazwa):
     """Zestaw rozpoznany po nazwie produktu, tak jak zapisał ją automat.
 
@@ -2389,6 +2440,11 @@ def _zestaw_po_nazwie(data, nazwa):
     n = ' '.join(str(nazwa or '').lower().split())
     if not n:
         return None
+    # Wskazanie człowieka wygrywa z dopasowaniem po przedrostku: to ono jest po to,
+    # żeby rozstrzygać przypadki, których tekst nie rozstrzyga.
+    recznie = _aliasy_zestawow(data).get(n)
+    if recznie:
+        return recznie
     najlepszy = None
     for z in (data.get('sets') or []):
         zn = ' '.join(str(z.get('name') or '').lower().split())
@@ -2934,6 +2990,16 @@ def przyjmij_sprzedaz(data, pozycje):
             elif 'nieznane' not in wpis:
                 wpis['nieznane'] = 'szafka bez przypisanego zestawu'
 
+            # Sprzedaż bez kwoty to sprzedaż z aplikacji: zestaw wyjechał, a zapłata
+            # poszła inną drogą, więc automat raportuje zero. Pieniądze są prawdziwe,
+            # tylko automat ich nie widział — bierzemy cenę z cennika i ZNACZYMY to,
+            # bo liczba, której nie podał automat, nie może udawać jego odczytu.
+            if (kwota is None or kwota == 0) and zid:
+                z_cennika = cennik_zestawu(data, zid)
+                if z_cennika:
+                    wpis['kwota'] = z_cennika
+                    wpis['zCennika'] = True
+
             if 'nieznane' in wpis:
                 wynik['nieznane'] += 1
             plik[mid] = wpis
@@ -3166,12 +3232,16 @@ def cmd_token(a):
 
 
 def cmd_sprzedaz(a):
-    """Odkłada wszystkie pliki sprzedaży do kopii i zostawia puste miejsce.
+    """Odkłada sprzedaż do kopii i zostawia puste miejsce — całą albo od podanego dnia.
 
-    Potrzebne raz: po poprawieniu odczytu numerów seryjnych import trzeba było
-    przeprowadzić od nowa. Klucz po `Message-ID` pilnuje, żeby ten sam mail nie wszedł
-    dwa razy — i dlatego bez wyczyszczenia stare, źle odczytane wpisy zostałyby na
-    zawsze. Nic nie kasujemy bezpowrotnie: pliki lądują w katalogu kopii.
+    Potrzebne przy każdej zmianie ŹRÓDŁA. Klucz przeciw duplikatom pilnuje, żeby ten sam
+    zapis nie wszedł dwa razy — ale ten sam zakup przyniesiony z dwóch różnych źródeł ma
+    dwa różne klucze, więc bez wyczyszczenia wszedłby podwójnie. Nic nie kasujemy
+    bezpowrotnie: pliki i wycięte wpisy lądują w katalogu kopii.
+
+    `--od RRRR-MM-DD` tnie po DNIU, a nie po pliku. Arkusz logów sięga 10.09.2026,
+    a historia z maili dalej wstecz: gdyby czyścić całymi miesiącami, wrzesień zniknąłby
+    razem z dziewięcioma dniami, których nie ma skąd odtworzyć.
     """
     ensure_dirs()
     pliki = sorted(n for n in os.listdir(DATA_DIR)
@@ -3179,20 +3249,50 @@ def cmd_sprzedaz(a):
     if not pliki:
         print('Nie ma czego czyścić — żadnego pliku sprzedaży.')
         return
+    od = str(getattr(a, 'od', '') or '').strip()
+    if od and not re.match(r'^\d{4}-\d{2}-\d{2}$', od):
+        print('Dzień podaje się jako RRRR-MM-DD, np. 2026-09-10.')
+        return
     if not a.wyczysc:
         print('Pliki sprzedaży (%d):' % len(pliki))
         for n in pliki:
             print('  %-24s %8d B  %d pozycji'
                   % (n, os.path.getsize(os.path.join(DATA_DIR, n)),
                      len(read_json(os.path.join(DATA_DIR, n), {}) or {})))
-        print('\nAby je odłożyć do kopii i zacząć import od nowa: sushi sprzedaz --wyczysc')
+        print('\nAby odłożyć wszystko do kopii i zacząć import od nowa:'
+              ' sushi sprzedaz --wyczysc')
+        print('Aby wyciąć tylko nowszą część: sushi sprzedaz --wyczysc --od 2026-09-10')
         return
     kat = os.path.join(BACKUP_D(), 'sprzedaz-' + time.strftime('%Y%m%d-%H%M%S'))
     os.makedirs(kat)
+    if not od:
+        for n in pliki:
+            os.rename(os.path.join(DATA_DIR, n), os.path.join(kat, n))
+        print('Odłożono %d plików do %s' % (len(pliki), kat))
+        print('Sprzedaż jest teraz pusta — puść import od nowa.')
+        return
+    wyciete = zostalo = 0
     for n in pliki:
-        os.rename(os.path.join(DATA_DIR, n), os.path.join(kat, n))
-    print('Odłożono %d plików do %s' % (len(pliki), kat))
-    print('Sprzedaż jest teraz pusta — puść import w n8n od nowa.')
+        sciezka = os.path.join(DATA_DIR, n)
+        plik = read_json(sciezka, {}) or {}
+        # Wpis bez czasu nie da się przypisać do dnia, więc ZOSTAJE. Wycięcie go
+        # „na wszelki wypadek" byłoby skasowaniem danych na podstawie niewiedzy.
+        do_kopii = {k: w for k, w in plik.items()
+                    if isinstance(w, dict) and w.get('czas')
+                    and time.strftime('%Y-%m-%d', time.localtime(w['czas'])) >= od}
+        if not do_kopii:
+            zostalo += len(plik)
+            continue
+        reszta = {k: w for k, w in plik.items() if k not in do_kopii}
+        write_json_atomic(os.path.join(kat, n), do_kopii)
+        if reszta:
+            write_json_atomic(sciezka, reszta)
+        else:
+            os.rename(sciezka, os.path.join(kat, n + '.pusty'))
+        wyciete += len(do_kopii)
+        zostalo += len(reszta)
+    print('Wycięto %d sprzedaży od %s; zostało %d. Kopia: %s' % (wyciete, od, zostalo, kat))
+    print('Puść import od nowa — wytnięty okres zaciągnie się ze źródła.')
 
 
 def cmd_zakupy(a):
@@ -3334,7 +3434,9 @@ def main():
 
     q = sub.add_parser('sprzedaz', help='pliki sprzedaży: podgląd i czyszczenie')
     q.add_argument('--wyczysc', action='store_true',
-                   help='odłóż wszystkie pliki sprzedaży do kopii i zacznij od zera')
+                   help='odłóż pliki sprzedaży do kopii i zacznij od zera')
+    q.add_argument('--od', metavar='RRRR-MM-DD',
+                   help='czyść tylko sprzedaż od tego dnia w górę (wcześniejsza zostaje)')
     q.set_defaults(fn=cmd_sprzedaz)
 
     q = sub.add_parser('token', help='klucz dla n8n do wysyłania sprzedaży')
