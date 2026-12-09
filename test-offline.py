@@ -5154,6 +5154,123 @@ with sync_playwright() as p:
           [f for f in licz['faktury'] if f['dostawca'] == 'Bez terminu'][0]['termin'] is None,
           licz['faktury'])
 
+    sekcja('SPRZEDAŻ Z ARKUSZA: ROZCZYTANIE W n8n')
+    # Sprzedaż przestała przychodzić mailem — czyta się ją z arkusza logów automatów,
+    # a rozczytuje węzeł Code w `n8n-sprzedaz-arkusz.json`. To znowu JavaScript, którego
+    # nie wykonuje ani aplikacja, ani serwer, więc idzie tą samą drogą co rachunek
+    # zobowiązań: wyciągamy `jsCode` z pliku i puszczamy go na fikstrurach w przeglądarce.
+    #
+    # Plik w repozytorium jest kopią tego, co stoi w n8n, i zarazem jedyną, którą da się
+    # przetestować. Po każdej zmianie w n8n trzeba go wyeksportować na nowo — inaczej test
+    # pilnuje wczorajszej reguły.
+    wfA = json.load(open(os.path.join(KAT, 'n8n-sprzedaz-arkusz.json'), encoding='utf-8'))
+    wezlyA = {w['name']: w for w in wfA['nodes']}
+    check('workflow arkusza ma węzeł rozczytujący',
+          'Przelicz na sprzedaże' in wezlyA, list(wezlyA))
+    kodA = wezlyA['Przelicz na sprzedaże']['parameters']['jsCode']
+    cfgA = json.loads(wezlyA['Konfiguracja']['parameters']['jsonOutput'])
+    # Sześć automatów, bo tyle ich stoi. Dwie zakładki nazywają się ADRESEM, nie numerem
+    # seryjnym — i to jest powód, dla którego nazwa zakładki jest osobnym polem.
+    check('konfiguracja zna sześć automatów', len(cfgA['automaty']) == 6, cfgA['automaty'])
+    check('a zakładka i numer seryjny to dwa różne pola',
+          any(a2['zakladka'] != a2['serial'] for a2 in cfgA['automaty']), cfgA['automaty'])
+
+    wiersze = [
+      # trzy warianty zapisu kwoty — i to jest sedno tego wzorca
+      {'event_type': 'sale', 'serial': 'SH01-099-22-24', 'data_eventu': '2026-12-08 20:25:37',
+       'summary': 'Sold: Kona Sake  for 30.9 null from box number 2', 'row_number': 2},
+      {'event_type': 'sale', 'serial': '480000563', 'data_eventu': '2026-12-08 19:40:07',
+       'summary': 'Sold: Toku Sake  for 63.9 from box number 7', 'row_number': 3},
+      {'event_type': 'sale', 'serial': 'SH01-099-22-24', 'data_eventu': '2026-10-18 15:49:06',
+       'summary': 'Sold: Toku Yaki  for 0 zł from box number 17', 'row_number': 4},
+      # stara nazwa z myślnikiem — ma przejść bez zmian, bo to świadek, nie nasza nazwa
+      {'event_type': 'sale', 'serial': 'SH01-100-22-24', 'data_eventu': '2026-10-02 11:10:00',
+       'summary': 'Sold: Mały pieczony - 14 szt for 28,90 null from box number 5',
+       'row_number': 5},
+      # „null" w miejscu nazwy znaczy „automat nie podał" — nie jest nazwą zestawu
+      {'event_type': 'sale', 'serial': 'SH01-100-22-24', 'data_eventu': '2026-10-02 11:11:00',
+       'summary': 'Sold: null for 10 null from box number 1', 'row_number': 6},
+      # dwie sprzedaże w tej samej MINUCIE, różne sekundy, ta sama szafka i kwota
+      {'event_type': 'sale', 'serial': 'SH01-101-22-24', 'data_eventu': '2026-11-05 18:30:10',
+       'summary': 'Sold: Naka Sake  for 44.9 null from box number 3', 'row_number': 7},
+      {'event_type': 'sale', 'serial': 'SH01-101-22-24', 'data_eventu': '2026-11-05 18:30:52',
+       'summary': 'Sold: Naka Sake  for 44.9 null from box number 3', 'row_number': 8},
+      # lato — przeliczenie czasu ma samo trafić w inną różnicę niż zimą
+      {'event_type': 'sale', 'serial': 'SH01-102-22-24', 'data_eventu': '2026-07-01 12:00:00',
+       'summary': 'Sold: Kona Yaki  for 31.9 null from box number 9', 'row_number': 9},
+      # poza oknem — ma zniknąć po cichu, bez wiersza „nierozczytane"
+      {'event_type': 'sale', 'serial': 'SH01-099-22-24', 'data_eventu': '2020-01-01 10:00:00',
+       'summary': 'Sold: Kona Sake  for 30.9 null from box number 2', 'row_number': 10},
+      # nie-sprzedaż: w arkuszu jest jej czterokrotnie więcej niż sprzedaży
+      {'event_type': 'locker_status', 'serial': 'SH01-099-22-24',
+       'data_eventu': '2026-12-08 19:40:07', 'summary': 'Box_number: 7, Status - empty',
+       'row_number': 11},
+      # treść, której nie umiemy rozczytać, NIE przepada po cichu
+      {'event_type': 'sale', 'serial': 'SH01-099-22-24', 'data_eventu': '2026-12-08 21:00:00',
+       'summary': 'Sold: coś zupełnie innego', 'row_number': 12},
+    ]
+    ark = pg.evaluate("""([kod, dane]) => {
+      const f = new Function('$', '$input', kod);
+      const wy = f(() => ({first: () => ({json: {od: '2026-01-01'}})}),
+                   {all: () => dane.map(d => ({json: d}))});
+      return wy.map(x => x.json); }""", [kodA, wiersze])
+    ok = [x for x in ark if x.get('ok')]
+    zle = [x for x in ark if not x.get('ok')]
+
+    # Trzy warianty zapisu kwoty na sześciu automatach to znak, że arkusz pisze
+    # oprogramowanie, nad którym nie mamy kontroli. Wzorzec musi łapać wszystkie trzy,
+    # bo każdy pominięty to sprzedaż, której nie zobaczymy.
+    check('rozczytane są wszystkie trzy warianty zapisu kwoty',
+          [x['kwota'] for x in ok[:3]] == [30.9, 63.9, 0], [x['kwota'] for x in ok[:3]])
+    check('kwota z przecinkiem też', ok[3]['kwota'] == 28.9, ok[3])
+    check('nazwa zestawu wchodzi taka, jaką podał automat',
+          ok[0]['nazwa'] == 'Kona Sake' and ok[3]['nazwa'] == 'Mały pieczony - 14 szt', ok[3])
+    # „null" w miejscu nazwy to nie nazwa — Sushi Planner ma wtedy wziąć zestaw z szafki,
+    # a nie szukać w bazie zestawu o nazwie „null".
+    check('„null" w miejscu nazwy wchodzi jako pusta', ok[4]['nazwa'] == '', ok[4])
+    check('numer szafki jako liczba, w tablicy',
+          ok[0]['szafki'] == [2] and ok[1]['szafki'] == [7], [ok[0], ok[1]])
+
+    # SEDNO klucza: sekundy. Dwie sprzedaże z tej samej minuty, tej samej szafki i za tę
+    # samą kwotę różnią się wyłącznie sekundą — bez niej druga z nich przepadłaby jako
+    # „powtórzenie", i to po cichu.
+    check('klucz niesie sekundy, więc dwie sprzedaże z jednej minuty to dwie sprzedaże',
+          ok[5]['msgId'] != ok[6]['msgId']
+          and ok[5]['msgId'] == 'ark:SH01-101-22-24:2026-11-05 18:30:10:3', ok[5]['msgId'])
+    # Kwoty w kluczu nie ma celowo: poprawiona kwota weszłaby jako DRUGA sprzedaż
+    # zamiast odbić się jako powtórzenie. Sprawdzamy to składem klucza, a nie szukaniem
+    # kwoty w napisie — „0" znajduje się w każdej dacie i taka asercja przechodziłaby
+    # albo wywracała się z powodu, który z regułą nie ma nic wspólnego.
+    check('a klucz to dokładnie automat, sekunda i szafka — nic więcej',
+          all(x['msgId'] == 'ark:' + x['serial'] + ':' + w2['data_eventu']
+              + ':' + str(x['szafki'][0])
+              for x, w2 in zip(ok, [r for r in wiersze
+                                    if r['event_type'] == 'sale'
+                                    and r['data_eventu'] > '2026-01-01'
+                                    and 'zupełnie innego' not in r['summary']])),
+          [x['msgId'] for x in ok])
+
+    # Czas sprawdzamy przez przeliczenie z powrotem: nie wpisujemy oczekiwanej liczby
+    # sekund, bo piaskownica nie chodzi w strefie warszawskiej i taka asercja mówiłaby
+    # więcej o maszynie testowej niż o kodzie. Zima i lato mają różne przesunięcie —
+    # i oba muszą trafić.
+    wroc = pg.evaluate("""(w) => w.map(x => new Date(x.czas * 1000)
+      .toLocaleString('sv-SE', {timeZone: 'Europe/Warsaw'}).replace('T', ' '))""", ok)
+    check('czas wraca na tę samą godzinę warszawską — zimą',
+          wroc[0] == '2026-12-08 20:25:37', wroc[0])
+    check('i latem, z innym przesunięciem', wroc[7] == '2026-07-01 12:00:00', wroc[7])
+
+    check('wiersz spoza okna znika po cichu, bez zgłoszenia',
+          not any(x.get('data') == '2020-01-01 10:00:00' for x in zle), zle)
+    check('zdarzenie, które nie jest sprzedażą, też',
+          not any('Box_number' in str(x.get('summary') or '') for x in zle), zle)
+    # Cichy `continue` w pętli jest tym samym błędem, co wyjątek połknięty w `try`:
+    # cztery maile zniknęły kiedyś bez śladu i zauważył to właściciel, nie testy.
+    check('ale treść, której nie umiemy rozczytać, idzie na widok',
+          len(zle) == 1 and zle[0]['wiersz'] == 12
+          and 'nie rozczytano' in zle[0]['powod'], zle)
+    check('i nic poza tym nie wyszło', len(ok) == 8, len(ok))
+
     sekcja('ZAKUPY: PLIKI PACZEK GRUPUJĄ SIĘ PO NAZWIE')
     # Import roku to dwanaście paczek, każda z własnym kluczem — i tak właśnie właściciel
     # wskazał je za pierwszym razem: wszystkie naraz. Pierwsza wersja okna brała pierwszy
