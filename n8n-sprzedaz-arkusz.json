@@ -1,0 +1,347 @@
+{
+  "id": "IULENVnR3Wv5LYB5",
+  "name": "Noto Sushi — sprzedaż z logów automatów",
+  "description": "Czyta arkusz LOGI (zakładka na automat), wyciąga sprzedaże z pola summary i wysyła je do Sushi Plannera. Zastępuje import z Gmaila: w logu jest prawdziwa nazwa zestawu, numer szafki i sekunda.",
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Warsaw",
+    "availableInMCP": true,
+    "binaryMode": "separate"
+  },
+  "nodes": [
+    {
+      "name": "Ręczny start",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "name": "Co 15 minut",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Konfiguracja",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        240,
+        80
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\n  \"dniWstecz\": 3,\n  \"_opis_dniWstecz\": \"Ile dni wstecz czytać przy każdym przebiegu. Powtórki nic nie kosztują — ten sam zapis ma ten sam klucz i aplikacja odbija go jako powtórzony. Przy imporcie historycznym wpisz dużą liczbę (np. 999), puść ręcznie i wróć na 3.\",\n  \"_opis_automaty\": \"zakladka = nazwa zakładki w arkuszu LOGI (dwie nazywają się adresem, nie numerem). serial = numer seryjny wpisany przy automacie w Sushi Plannerze — to po nim aplikacja rozpoznaje, czyja to sprzedaż.\",\n  \"automaty\": [\n    { \"kod\": \"PRZ\", \"zakladka\": \"SH01-099-22-24\", \"serial\": \"SH01-099-22-24\" },\n    { \"kod\": \"ZAB\", \"zakladka\": \"SH01-100-22-24\", \"serial\": \"SH01-100-22-24\" },\n    { \"kod\": \"IMB\", \"zakladka\": \"SH01-101-22-24\", \"serial\": \"SH01-101-22-24\" },\n    { \"kod\": \"GAL\", \"zakladka\": \"SH01-102-22-24\", \"serial\": \"SH01-102-22-24\" },\n    { \"kod\": \"JAS\", \"zakladka\": \"Jasnogórska 62, 31-358 Kraków\", \"serial\": \"480000563\" },\n    { \"kod\": \"NOR\", \"zakladka\": \"Norymberska 1, 30-376 Kraków\", \"serial\": \"480000632\" }\n  ]\n}",
+        "options": {}
+      }
+    },
+    {
+      "name": "Lista zakładek",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        80
+      ],
+      "parameters": {
+        "jsCode": "// Wejście: węzeł „Konfiguracja\". Wyznacza okno czasu i rozwija listę zakładek do odczytu.\nconst c = $input.first().json;\nconst automaty = Array.isArray(c.automaty) ? c.automaty : [];\nif (!automaty.length) throw new Error('Pusta lista automatów w węźle Konfiguracja.');\n\nconst braki = automaty.filter(a => !a.zakladka || !a.serial).map(a => a.kod || '(bez kodu)');\nif (braki.length) throw new Error('Uzupełnij „zakladka\" i „serial\" dla: ' + braki.join(', '));\n\n// Okno liczymy w dniach wstecz, a nie od ostatniego przebiegu: przebieg, który padł,\n// nie ma jak tego zapamiętać, a powtórka nic nie kosztuje — ten sam zapis ma ten sam\n// klucz i aplikacja odbija go jako powtórzony. Przy imporcie historycznym wpisuje się\n// tu dużą liczbę i ten sam workflow zaciąga wszystko, co leży w arkuszu.\nconst dni = Number(c.dniWstecz);\nconst wstecz = (isFinite(dni) && dni > 0) ? Math.floor(dni) : 3;\nconst od = $now.setZone('Europe/Warsaw').minus({ days: wstecz }).toFormat('yyyy-MM-dd');\n\nreturn automaty.map(a => ({ json: {\n  od: od,\n  zakladka: String(a.zakladka),\n  serial: String(a.serial).trim(),\n  kod: String(a.kod || '').trim()\n} }));\n"
+      }
+    },
+    {
+      "name": "Po jednym automacie",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "options": {}
+      }
+    },
+    {
+      "name": "Pobierz log automatu",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        880,
+        192
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "14zrsAtm1DqEzMYNseH4v_qPuoSnCTj2SMW1mCVsJuns"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $json.zakladka }}"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "event_type",
+              "lookupValue": "sale"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "8ZxrFyZJ7zZRnEYF",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "name": "Przelicz na sprzedaże",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        -176
+      ],
+      "parameters": {
+        "jsCode": "// Log automatu: jeden wiersz = jedno zdarzenie. Bierzemy wyłącznie `sale`, a z pola\n// `summary` wyciągamy nazwę zestawu, kwotę i numer szafki.\n//\n// Kwota zapisuje się na TRZY sposoby i wzorzec musi łapać wszystkie:\n//   Sold: Kona Sake  for 30.9 null from box number 2   ← automaty SH01\n//   Sold: Toku Sake  for 63.9 from box number 7        ← automaty 4800006xx\n//   Sold: Toku Yaki  for 0 zł from box number 17       ← sprzedaż z aplikacji\n// Trzeci wariant to zestaw wydany bez zapłaty w automacie (zapłata poszła przez\n// aplikację) — kwotę zero wysyłamy taką, jaka jest, a cenę z cennika dokłada Sushi\n// Planner i znaczy ją u siebie. Tutaj niczego nie zmyślamy.\nconst WZ = /^ *Sold: *(.*?) +for +([0-9]+(?:[.,][0-9]+)?)(?: +null| +zł)? +from box number +([0-9]+) *$/i;\n\nconst od = $('Lista zakładek').first().json.od;\n\n/* Godziny w arkuszu są warszawskie. Przeliczamy je bez bibliotek, iteracyjnie —\n   dzięki temu zima i lato same się układają. SEKUNDY WCHODZĄ DO CZASU: to jedyne,\n   co odróżnia dwie sprzedaże z tej samej minuty, a arkusz je ma. */\nfunction epochWarszawa(Y, Mo, D, h, mi, se) {\n  const cel = Date.UTC(Y, Mo - 1, D, h, mi, se);\n  let ms = cel;\n  for (let i = 0; i < 2; i++) {\n    const lok = new Date(ms).toLocaleString('sv-SE', { timeZone: 'Europe/Warsaw' });\n    const p = lok.match(/(\\d{4})-(\\d{2})-(\\d{2})[ T](\\d{2}):(\\d{2}):(\\d{2})/);\n    if (!p) return Math.floor(cel / 1000);\n    const jakoLok = Date.UTC(+p[1], +p[2] - 1, +p[3], +p[4], +p[5], +p[6]);\n    ms = cel - (jakoLok - ms);\n  }\n  return Math.floor(ms / 1000);\n}\n\nconst wynik = [];\nlet poza = 0;\nfor (const it of $input.all()) {\n  const r = it.json || {};\n  if (String(r.event_type || '') !== 'sale') continue;\n\n  const serial = String(r.serial || '').trim();\n  const czasTekst = String(r.data_eventu || '').slice(0, 19);\n  const d = czasTekst.match(/^(\\d{4})-(\\d{2})-(\\d{2})[ T](\\d{2}):(\\d{2}):(\\d{2})$/);\n  if (!serial || !d) {\n    wynik.push({ json: { ok: false, powod: 'nieczytelny numer seryjny albo data',\n                         wiersz: r.row_number, data: czasTekst, summary: r.summary } });\n    continue;\n  }\n  // Poza oknem — nie błąd, tylko starszy wiersz. Przy codziennym przebiegu to\n  // większość arkusza, więc nie ma po co tego nigdzie zgłaszać.\n  if (d[1] + '-' + d[2] + '-' + d[3] < od) { poza++; continue; }\n\n  const s = WZ.exec(String(r.summary || ''));\n  if (!s) {\n    wynik.push({ json: { ok: false, powod: 'nie rozczytano treści sprzedaży',\n                         wiersz: r.row_number, data: czasTekst, summary: r.summary } });\n    continue;\n  }\n\n  // Nazwa bywa pusta albo dosłownie „null\" — jedno i drugie znaczy „automat nie podał\".\n  // Wysyłamy wtedy pustą: Sushi Planner rozpozna zestaw po szafce, zamiast zgadywać z napisu.\n  let nazwa = s[1].split(' ').filter(Boolean).join(' ');\n  if (nazwa.toLowerCase() === 'null') nazwa = '';\n\n  const szafka = Number(s[3]);\n\n  wynik.push({ json: {\n    ok: true,\n    // Klucz przeciw duplikatom: automat + sekunda + szafka. Jedna szafka otwiera się\n    // w danej sekundzie raz, więc ta trójka jest unikalna z fizyki. Kwoty w kluczu NIE MA\n    // celowo — poprawiona kwota weszłaby wtedy jako druga sprzedaż zamiast odbić się\n    // jako powtórzenie.\n    msgId: 'ark:' + serial + ':' + czasTekst + ':' + szafka,\n    serial: serial,\n    szafki: [szafka],\n    kwota: Number(String(s[2]).replace(',', '.')),\n    nazwa: nazwa,\n    czas: epochWarszawa(+d[1], +d[2], +d[3], +d[4], +d[5], +d[6]),\n    zrodlo: 'arkusz'\n  } });\n}\n\n// Licznik pominiętych idzie do logu przebiegu, nie osobnym wierszem: to nie jest\n// problem do obejrzenia, tylko informacja, ile arkusza minęliśmy.\nconsole.log('Poza oknem (starsze niż ' + od + '): ' + poza + ' wierszy.');\nreturn wynik;\n"
+      }
+    },
+    {
+      "name": "Rozczytane?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1104,
+        -144
+      ],
+      "looseTypeValidation": true,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ok",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "name": "Pominięte i nierozczytane",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1328,
+        48
+      ],
+      "parameters": {}
+    },
+    {
+      "name": "Paczkami po 1000",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1328,
+        -256
+      ],
+      "parameters": {
+        "batchSize": 1000,
+        "options": {}
+      }
+    },
+    {
+      "name": "Wyślij do aplikacji",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1552,
+        -160
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "executeOnce": true,
+      "parameters": {
+        "method": "POST",
+        "url": "https://tadek103-30103.wykr.es/api/sprzedaz",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { \"sprzedaz\": $input.all().map(i => ({ msgId: i.json.msgId, serial: i.json.serial, szafki: i.json.szafki, kwota: i.json.kwota, nazwa: i.json.nazwa, czas: i.json.czas })) } }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "SyIXFAHjDHt7B9RK",
+          "name": "Header Auth account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Ręczny start": {
+      "main": [
+        [
+          {
+            "node": "Konfiguracja",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Co 15 minut": {
+      "main": [
+        [
+          {
+            "node": "Konfiguracja",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Konfiguracja": {
+      "main": [
+        [
+          {
+            "node": "Lista zakładek",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lista zakładek": {
+      "main": [
+        [
+          {
+            "node": "Po jednym automacie",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Po jednym automacie": {
+      "main": [
+        [
+          {
+            "node": "Przelicz na sprzedaże",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Pobierz log automatu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pobierz log automatu": {
+      "main": [
+        [
+          {
+            "node": "Po jednym automacie",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Przelicz na sprzedaże": {
+      "main": [
+        [
+          {
+            "node": "Rozczytane?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rozczytane?": {
+      "main": [
+        [
+          {
+            "node": "Paczkami po 1000",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Pominięte i nierozczytane",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Paczkami po 1000": {
+      "main": [
+        null,
+        [
+          {
+            "node": "Wyślij do aplikacji",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wyślij do aplikacji": {
+      "main": [
+        [
+          {
+            "node": "Paczkami po 1000",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
