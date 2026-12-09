@@ -46,7 +46,7 @@ Nigdy nie zapisuj pliku „w ciemno". Jeśli wzorzec nie pasuje dokładnie raz �
 | Skrypt | Co sprawdza | Czas |
 |---|---|---|
 | `test-offline.py` | 1626 asercji, Playwright, tryb offline | ~80 s |
-| `test-serwer.py` | 518 asercji, end-to-end trybu serwerowego, wszystkie trasy API | ~70 s |
+| `test-serwer.py` | 537 asercji, end-to-end trybu serwerowego, wszystkie trasy API | ~70 s |
 | `test-aktualizacji.sh` | pełny cykl samoaktualizacji na prawdziwym repo git | dłużej |
 
 Do iterowania nad jedną rzeczą: `test-offline.py --do NAZWA_SEKCJI` (≈6 s).
@@ -325,6 +325,27 @@ Do iterowania nad jedną rzeczą: `test-offline.py --do NAZWA_SEKCJI` (≈6 s).
   N × jm" pojawia się tylko wtedy, gdy ilość naprawdę jest — wypisane „1 ×" na wszelki wypadek
   byłoby zmyśleniem, a nie wartością domyślną. Osobna asercja pilnuje, że przy takiej fakturze
   w oknie nie ma o ilości ani słowa.
+- **Lokalna nazwa przykrywa globalny pomocnik i wywraca render w innym miejscu.**
+  W `vSprzedaz` siedział lokalny `const grupuj = (klucz)=>{…}` — a `grupuj()` to globalny
+  formater liczb. Dopisane w tej funkcji `grupuj(g.ile)` wołało tamtą strzałkę z liczbą
+  w miejscu funkcji i cały ekran stawał na „klucz is not a function", pokazując w kółko
+  „Wczytuję sprzedaż…". Objaw wyglądał na niedoczekanie na dane. Lokalna zmienna nigdy
+  nie może nazywać się jak globalny pomocnik (`grupuj`, `zl`, `esc`, `num`); tamta
+  nazywa się dziś `wgKlucza`.
+- **Sprzedaż bez kwoty to sprzedaż z aplikacji, nie darmowa.** Automat raportuje wtedy
+  zero (i `Payment: null`), bo zapłata poszła inną drogą. Kwotę bierzemy z cennika kanału
+  Vending i **znaczymy ją** `zCennika`: liczba, której nie podał automat, nie może udawać
+  jego odczytu. Kolumna „Różnica" dla takiej pozycji z definicji wyjdzie zero, więc kafelek
+  „Wg automatów" mówi, ilu pozycji to dotyczy — inaczej zgodność utargu z cennikiem
+  wyglądałaby na dowód, że wszystko się zgadza.
+- **Raz zapisana kwota z automatu jest ODCZYTEM i cennik jej nie nadpisuje.** Uzupełniamy
+  tylko pustą — tak samo jak zestaw, który uzupełnia się tylko wtedy, gdy wpisu nie ma.
+- **Mapa nazw z automatu mieszka w BAZIE (`DB.vending.aliasy`), nie w n8n.** Automaty
+  przeszły przez dwie epoki nazw zestawów; dopasowanie po przedrostku radzi sobie
+  z pisownią, ale nie z przemianowaniem karty. Ta sama reguła w dwóch miejscach rozjedzie
+  się przy pierwszej zmianie — a w n8n nie ma testów. Wskazanie robi człowiek w karcie
+  „Nierozpoznane", po czym okno samo puszcza `/api/sprzedaz/dopasuj`: sam alias nie zmienia
+  niczego, co widać, więc wyglądałby na nieskuteczny.
 - **Karta otwarta przed publikacją chodzi na starym kodzie.** Okno Aktualizacji pyta serwera,
   więc pokaże nową wersję, choć plik aplikacji w tej karcie jest sprzed wydania. Objaw:
   funkcja „przestała działać", a w konsoli `typeof nowaFunkcja === 'undefined'`. Zanim
