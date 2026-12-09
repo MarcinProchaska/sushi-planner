@@ -5564,8 +5564,161 @@ let PLAT = null, PLAT_PYTANO = false;
 /* Raport: układ ('aut' — automat w dniach tygodnia, 'dzien' — dzień w automatach),
    który automat ('' = wszystkie razem) i który dzień tygodnia. */
 let SPRZ_RAPORT = {wg: 'aut', automat: '', dzien: 0};
+/* Przekrój „co załadowano, a co zeszło": okno (7 albo 30 dni) i miara (sztuki
+   albo złotówki). Dwa pytania, nie jedno: „ile pudełek znalazło kupca" i „ile
+   z tego towaru zamieniło się w pieniądze" potrafią dać różne liczby, bo zestawy
+   mają różne ceny. */
+let SPRZ_ZAL = {okno: 7, miara: 'szt'};
 let SPRZ_WYK = null;                 // SUROWE wpisy z ostatnich 14 miesięcy
 let SPRZ_RESIZE = false;             // nasłuch zmiany szerokości zakładamy raz
+
+/** Ile załadowaliśmy według planu, a ile z tego zeszło — w oknie 7 albo 30 dni.
+
+    Okno kończy się na dniu POPRZEDNIM, tak samo jak okna na Pulpicie. Dzień bieżący
+    jest niepełny: towar stoi w automacie od rana, a sprzedaje się do wieczora, więc
+    wliczony tutaj zaniżałby procent tym mocniej, im wcześniej się patrzy.
+
+    Załadunek bierze się z PLANU TYGODNIA (`DB.week`), a nie z tego, co kierowca
+    naprawdę włożył — tego nigdzie nie zapisujemy. Dzień bez przypisanego załadunku
+    nie wnosi nic; gdyby wnosił zero, procent dzieliłby się przez zero.
+
+    Rozbicie na zestawy liczy się po UKŁADZIE SZAFEK, który obowiązuje DZIŚ — bo tylko
+    taki jest zapisany. Przy siedmiu dniach to zwykle ten sam układ; przy trzydziestu
+    już niekoniecznie i karta mówi o tym wprost. */
+function zaladunekVsSprzedaz(okno){
+  const koniec = przesunISO(todayISO(), -1);
+  const od = przesunISO(koniec, -(okno - 1));
+  const zestawy = {}, automaty = {};
+  const we = (m, k) => m[k] || (m[k] = {zalSzt: 0, zalZl: 0, sprzSzt: 0, sprzZl: 0});
+  const maszyny = active(DB.machines);
+  let dniZal = 0;
+
+  for(let iso = od; iso <= koniec; iso = przesunISO(iso, 1)){
+    const zal = zaladunekNaDate(iso);
+    if(!zal) continue;
+    dniZal++;
+    maszyny.forEach(m=>{
+      const su = zalSuma(zal, m.id);
+      const am = we(automaty, m.id);
+      am.zalSzt += su.szt; am.zalZl += su.wartosc;
+      Object.keys(su.wgZestawu).forEach(zid=>{
+        const zz = we(zestawy, zid), ile = su.wgZestawu[zid];
+        const zs = CALC.set(zid);
+        const c = zs ? CALC.setCalc(zs, 'vending') : null;
+        zz.zalSzt += ile;
+        zz.zalZl += ile * ((c && c.priceGross) || 0);
+      });
+    });
+  }
+
+  /* Sprzedaż bierzemy z `SPRZ_WYK` — zbioru czternastu miesięcy, nie z `SPRZ`, który
+     niesie tylko miesiąc z paska i poprzedni. Pierwszego dnia miesiąca okno trzydziestu
+     dni sięga dwa miesiące wstecz i tamten zbiór by go nie objął. */
+  Object.keys(SPRZ_WYK || {}).forEach(k=>{
+    const w = SPRZ_WYK[k];
+    if(!w || !w.czas) return;
+    const iso = isoSprzedazy(w.czas);
+    if(iso < od || iso > koniec) return;
+    if(w.maszyna){ const am = we(automaty, w.maszyna);
+                   am.sprzSzt++; am.sprzZl += w.kwota || 0; }
+    if(w.zestaw){ const zz = we(zestawy, w.zestaw);
+                  zz.sprzSzt++; zz.sprzZl += w.kwota || 0; }
+  });
+
+  return {od, koniec, dniZal, zestawy, automaty};
+}
+
+/** Karta „Z załadunku zeszło": zestawy i automaty, procent obok liczb. */
+function kartaZaladunekVsSprzedaz(){
+  const d = zaladunekVsSprzedaz(SPRZ_ZAL.okno);
+  const zl_ = SPRZ_ZAL.miara === 'zl';
+  const licz = x => zl_ ? x.zl : x.szt;
+  /* Bez groszy i z odstępem tysięcy. Ta karta porównuje rzędy wielkości, a nie wystawia
+     rachunku — a „22 248,00 zł" na telefonie łamie się na dwie linie i każdy wiersz
+     tabeli robi się dwa razy wyższy. */
+  const pisz = v => zl_ ? zlPul(v, 0) : grupuj(v);
+
+  const wiersz = (nazwa, dodatek, x)=>{
+    const zal = zl_ ? x.zalZl : x.zalSzt, spr = zl_ ? x.sprzZl : x.sprzSzt;
+    /* Bez załadunku nie ma mianownika i nie ma procentu. Zero w tym miejscu
+       znaczyłoby „nic nie zeszło", a prawda jest inna: nie było czego sprzedawać. */
+    return `<tr><td>${esc(nazwa)}${dodatek}</td>
+      <td class="r num mut">${zal ? pisz(zal) : '<span class="mut">—</span>'}</td>
+      <td class="r num">${spr ? pisz(spr) : '<span class="mut">—</span>'}</td>
+      <td class="r num">${zal ? pct(spr / zal, 0) : '<span class="mut">—</span>'}</td></tr>`;
+  };
+
+  const suma = (m)=> Object.keys(m).reduce((a2, k)=>{
+    const x = m[k];
+    a2.zalSzt += x.zalSzt; a2.zalZl += x.zalZl;
+    a2.sprzSzt += x.sprzSzt; a2.sprzZl += x.sprzZl;
+    return a2; }, {zalSzt: 0, zalZl: 0, sprzSzt: 0, sprzZl: 0});
+
+  const stopka = (m, etykieta)=>{
+    const x = suma(m);
+    const zal = zl_ ? x.zalZl : x.zalSzt, spr = zl_ ? x.sprzZl : x.sprzSzt;
+    return `<tfoot><tr class="suma"><td>${etykieta}</td>
+      <td class="r num">${zal ? pisz(zal) : '—'}</td>
+      <td class="r num">${spr ? pisz(spr) : '—'}</td>
+      <td class="r num">${zal ? pct(spr / zal, 0) : '—'}</td></tr></tfoot>`;
+  };
+
+  // Pusty nagłówek pierwszej kolumny nie mówi, co w niej stoi — a tabele są dwie
+  // i różnią się właśnie tym.
+  const glowa = co => `<thead><tr><th>${co}</th><th class="r">Załadowano</th>
+    <th class="r">Sprzedano</th><th class="r">Zeszło</th></tr></thead>`;
+
+  const wierszeZest = Object.keys(d.zestawy)
+    .map(zid=>({zid, x: d.zestawy[zid], s: CALC.set(zid)}))
+    .sort((a2, b2)=> (licz({szt: b2.x.sprzSzt, zl: b2.x.sprzZl}))
+                   - (licz({szt: a2.x.sprzSzt, zl: a2.x.sprzZl})))
+    .map(({zid, x, s})=> wiersz(s ? s.name : '⚠ brak zestawu (' + zid + ')', '', x))
+    .join('');
+
+  const wierszeAut = active(DB.machines)
+    .map(m=>({m, x: d.automaty[m.id] || {zalSzt: 0, zalZl: 0, sprzSzt: 0, sprzZl: 0}}))
+    .map(({m, x})=> wiersz(m.name,
+          ' <span class="mut small">' + esc(m.code || '') + '</span>', x))
+    .join('');
+
+  const pas = (klucz, opcje)=> `<div class="pill-group" data-${klucz}="1">${
+    opcje.map(([v, n])=>`<button type="button" data-v="${v}" class="${
+      String(SPRZ_ZAL[klucz === 'zalokno' ? 'okno' : 'miara']) === String(v)
+        ? 'on' : ''}">${n}</button>`).join('')}</div>`;
+
+  return `<div class="card" style="margin-top:12px">
+    <div class="row" style="justify-content:space-between;align-items:center;
+         flex-wrap:wrap;gap:8px;margin-bottom:4px">
+      <h2 style="margin:0">Z załadunku zeszło</h2>
+      <div class="row" style="gap:8px">
+        ${pas('zalokno', [[7, '7 dni'], [30, '30 dni']])}
+        ${pas('zalmiara', [['szt', 'sztuki'], ['zl', 'złotówki']])}
+      </div>
+    </div>
+    <div class="hint" style="margin-bottom:10px">Ile towaru postawiliśmy w automatach
+      według planu tygodnia i jaka jego część znalazła kupca — ${esc(dataKrotko(d.od))}–${
+      esc(dataKrotko(d.koniec))}, ${grupuj(d.dniZal)} ${
+      mnoga(d.dniZal, 'dzień z załadunkiem', 'dni z załadunkiem', 'dni z załadunkiem')}.
+      Dzień dzisiejszy nie wchodzi: towar stoi od rana, a sprzedaje się do wieczora.
+      ${zl_ ? 'Złotówki po lewej to cennik, po prawej to, co naprawdę wpłynęło — różnicę robią kody rabatowe.'
+            : 'Sztuka to jedna szafka: tyle pudełek postawiliśmy, tyle z nich zeszło.'}</div>
+
+    <h3 style="margin:0 0 6px">Zestawy</h3>
+    <div class="tw"><table data-tbl="zalZest">${glowa('Zestaw')}<tbody>${wierszeZest
+      || '<tr><td colspan="4" class="empty">W tym oknie nic nie zeszło.</td></tr>'}</tbody>
+      ${stopka(d.zestawy, 'Razem')}</table></div>
+
+    <h3 style="margin:14px 0 6px">Automaty</h3>
+    <div class="tw"><table data-tbl="zalAut">${glowa('Automat')}<tbody>${wierszeAut}</tbody>
+      ${stopka(d.automaty, 'Razem')}</table></div>
+
+    <div class="hint" style="margin-top:10px">Załadunek liczy się z <b>planu tygodnia</b>,
+      a nie z tego, co kierowca naprawdę włożył — tego nigdzie nie zapisujemy. Rozbicie
+      na zestawy idzie po układzie szafek obowiązującym <b>dziś</b>; przy oknie
+      trzydziestu dni układ mógł się w międzyczasie zmienić. Ponad 100% znaczy, że
+      szafkę uzupełniono w ciągu dnia.</div>
+  </div>`;
+}
 
 /** Przełącznik zakresu — ten sam przy obu wykresach. */
 function paskZakresu(ktory){
@@ -7288,6 +7441,10 @@ function vSprzedaz(){
       SPRZ_ZAKRES[b.closest('[data-zakres]').dataset.zakres] = +b.dataset.z;
       render();
     }));
+    document.querySelectorAll('[data-zalokno] button').forEach(b=>b.addEventListener(
+      'click', ()=>{ SPRZ_ZAL.okno = +b.dataset.v; render(); }));
+    document.querySelectorAll('[data-zalmiara] button').forEach(b=>b.addEventListener(
+      'click', ()=>{ SPRZ_ZAL.miara = b.dataset.v; render(); }));
     const pr = document.querySelector('[data-act="pdfRaport"]');
     if(pr) pr.addEventListener('click',()=>pdfRaportTygodnia());
     const ra = document.getElementById('rapAut');
@@ -7545,6 +7702,8 @@ function vSprzedaz(){
       <th class="r">Sprzedano</th><th class="r">Wg cennika</th><th class="r">Wg automatu</th>
     </tr></thead><tbody>${wierszZest ||
       '<tr><td colspan="4" class="empty">W tym miesiącu nic się nie sprzedało.</td></tr>'}</tbody></table></div></div>
+
+  ${kartaZaladunekVsSprzedaz()}
 
   ${nieznane.length ? `<div class="card" style="margin-top:12px">
     <div class="row" style="justify-content:space-between;align-items:baseline;flex-wrap:wrap">
