@@ -45,8 +45,8 @@ Nigdy nie zapisuj pliku „w ciemno". Jeśli wzorzec nie pasuje dokładnie raz �
 
 | Skrypt | Co sprawdza | Czas |
 |---|---|---|
-| `test-offline.py` | 1642 asercje, Playwright, tryb offline | ~80 s |
-| `test-serwer.py` | 537 asercji, end-to-end trybu serwerowego, wszystkie trasy API | ~70 s |
+| `test-offline.py` | 1657 asercji, Playwright, tryb offline | ~80 s |
+| `test-serwer.py` | 542 asercje, end-to-end trybu serwerowego, wszystkie trasy API | ~70 s |
 | `test-aktualizacji.sh` | pełny cykl samoaktualizacji na prawdziwym repo git | dłużej |
 
 Do iterowania nad jedną rzeczą: `test-offline.py --do NAZWA_SEKCJI` (≈6 s).
@@ -362,6 +362,22 @@ Do iterowania nad jedną rzeczą: `test-offline.py --do NAZWA_SEKCJI` (≈6 s).
   funkcja „przestała działać", a w konsoli `typeof nowaFunkcja === 'undefined'`. Zanim
   zaczniesz szukać w kodzie — twarde przeładowanie (`Cmd+Shift+R`). Kosztowało to jedno
   śledztwo 05.09.2026.
+- **Cennik zestawów jest WSPÓLNY dla całej suity offline — tak samo jak kartoteka osób.**
+  Sekcja karty „Z załadunku zeszło" podstawiła dwóm zestawom ceny 100 i 50 zł, żeby rachunek
+  dał się policzyć w pamięci, i nie odłożyła starych — wywróciła się sekcja o food coście
+  dodatków tysiąc wierszy dalej, w miejscu bez związku z przyczyną. Lista rzeczy do odłożenia
+  (`window.__zapas…`) obejmuje KAŻDE pole, które sekcja podmienia, nie tylko te oczywiste:
+  `DB.loads`, `DB.week`, układ szafek i `prices` zestawów to też stan wspólny.
+- **Asercja o formacie liczb pytana o `textContent` całej tabeli pyta też o nagłówki.**
+  „W sztukach nie ma złotówek" wywaliło się na własnym nagłówku „Załadowano", a potem
+  „każda kwota ma zł" — na tym samym. Format liczb sprawdza się na KOMÓRKACH kolumn
+  liczbowych (`tBodies` + `tFoot`, bez `tHead`), bo w pierwszej kolumnie stoi nazwa,
+  w której może być cokolwiek. Przy okazji: wiersz „nic nie zeszło" ma jedną komórkę
+  na całą szerokość, więc `cells[3]` go nie dotyczy — odfiltruj po `cells.length`.
+- **Asercja na żywym serwerze o oknie kończącym się wczoraj potrzebuje wpisu z przeszłości.**
+  Wszystkie sprzedaże w suicie serwerowej mają `czas: teraz`, więc karta „Z załadunku zeszło"
+  stała cała w kreskach i pięć asercji przechodziło, nie sprawdzając niczego. Zanim
+  sprawdzisz okno porównawcze, wyślij wpis sprzed dwóch dni.
 
 ## Logika obliczeń — nie zmieniaj bez wyraźnego polecenia
 
