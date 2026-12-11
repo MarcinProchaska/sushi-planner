@@ -1,5 +1,32 @@
 
 /* ============================================================================
+   KOLEJNOŚĆ ZESTAWÓW — JEDNA DLA CAŁEJ APLIKACJI
+   Zestawy ustawia się w jednym miejscu: na liście Zestawów w Edycji („⇅ Kolejność"),
+   i ta kolejność jest kolejnością w `DB.sets`. Każde zestawienie w aplikacji trzyma
+   się jej — od wykresu food costu po raport sprzedaży i kartę „Z załadunku zeszło".
+   Sortowanie malejąco po wartości ustawia zestawy inaczej na każdym ekranie i inaczej
+   każdego dnia, więc dwóch kart obok siebie nie da się przejść wzrokiem, a żadnej
+   nie da się porównać z listą zestawów. Dwa wyjątki: sortowanie klikiem w główkę
+   tabeli (tam kolejność wybiera człowiek na chwilę i to jest tylko widok) oraz
+   WYKRESY SŁUPKOWE food costu — Foodcost i Symulacja — które są rankingami
+   i zostają malejąco. Tak zdecydował właściciel: słupek najdłuższy u góry czyta się
+   jednym spojrzeniem, a tabele z tymi samymi zestawami stoją obok w kolejności z listy.
+   ========================================================================== */
+/** Miejsce zestawu w kolejności z edycji. Zestaw skasowany idzie na koniec, ale
+    NIE wypada z zestawienia — jego sprzedaż się wydarzyła. */
+function pozZestawu(zid){
+  const i = DB.sets.findIndex(s=>s.id === zid);
+  return i < 0 ? 1e9 : i;
+}
+/** Układa listę kolejnością z edycji. Elementem może być sam identyfikator albo
+    obiekt — wtedy `id` wskazuje, gdzie ten identyfikator siedzi. Kopia, nie
+    sortowanie w miejscu: kolejność w `DB` jest danymi, nie widokiem. */
+function wgZestawow(lista, id){
+  const f = id || (x => (x && x.id !== undefined) ? x.id : x);
+  return lista.slice().sort((a, b)=> pozZestawu(f(a)) - pozZestawu(f(b)));
+}
+
+/* ============================================================================
    WIDOK: PULPIT
    ========================================================================== */
 function vDash(){
@@ -16,6 +43,9 @@ function vDash(){
   const over = fcs.filter(c=>c.fc>DB.settings.alertFc).length;
   const noPrice = active(DB.ingredients).filter(g=>g.packPrice==null||!g.packQty).length;
 
+  // Wykres jest RANKINGIEM i to jest wyjątek od kolejności z edycji (decyzja
+  // właściciela): słupki ustawione malejąco czyta się jednym spojrzeniem od góry,
+  // a tabele i tak stoją obok w kolejności z listy.
   const setRows = active(DB.sets).map(s=>{ const c=CALC.setCalc(s);
     return {label:s.name, v:c.fc||0, st:CALC.status(c.fc), c, go:{v:'sets',id:s.id}}; })
     .filter(r=>r.v>0).sort((a,b)=>b.v-a.v);
@@ -1813,10 +1843,10 @@ function vVend(){
   // ile sztuk każdego zestawu w jednym automacie
   const zliczone = {};
   pelne.forEach(x=>{ zliczone[x.s.id] = (zliczone[x.s.id]||0)+1; });
-  const podsum = Object.keys(zliczone).map(id=>{
+  const podsum = wgZestawow(Object.keys(zliczone).map(id=>{
     const s = CALC.set(id), c = CALC.setCalc(s,'vending'), n = zliczone[id];
     return {s, n, koszt:c.net*n, wartosc:(c.priceGross||0)*n, fc:c.fc};
-  }).sort((a,b)=>b.n-a.n);
+  }), x=>x.s.id);
 
   after('vend',()=>{
     document.querySelector('[data-act="addMach"]').addEventListener('click',()=>editMach(null));
@@ -2193,10 +2223,10 @@ function rozpiskaHtml(z){
   if(nic) return `<div class="card"><h2 style="margin:0 0 6px">Do przygotowania</h2>
     <div class="empty">Żadna szafka nie jest zaznaczona.</div></div>`;
 
-  const zestawy = Object.keys(r.zestawy).map(id=>{
+  const zestawy = wgZestawow(Object.keys(r.zestawy).map(id=>{
     const s=CALC.set(id), c=CALC.setCalc(s,'vending'), n=r.zestawy[id];
-    return {nazwa:s.name, n, wartosc:(c.priceGross||0)*n, koszt:c.net*n};
-  }).filter(x=>x.nazwa).sort((a,b)=>b.n-a.n);
+    return {id, nazwa:s.name, n, wartosc:(c.priceGross||0)*n, koszt:c.net*n};
+  }).filter(x=>x.nazwa));
 
   const rolki = Object.keys(r.rolki).map(id=>{
     const it=CALC.item(id), kaw=r.rolki[id];
@@ -3844,14 +3874,14 @@ function vDzienPakowanie(){
           <div><b>${esc(m.name)}</b></div>
           <div class="licz" style="text-align:right"><b>${szt}</b><div class="hint">sztuk</div></div>
         </div>
-        ${Object.keys(wg).map(id=>{ const s=CALC.set(id);
+        ${wgZestawow(Object.keys(wg)).map(id=>{ const s=CALC.set(id);
           return `<div class="kv"><span>${esc(s?s.name:id)}</span><span>× ${wg[id]}</span></div>`; }).join('')
           || '<div class="hint">Nic do załadowania.</div>'}
       </div>`;
     }).join('');
 
     // ten sam podział widziany od strony zestawu
-    const zestawy = Object.keys(zalSuma(d.z).wgZestawu);
+    const zestawy = wgZestawow(Object.keys(zalSuma(d.z).wgZestawu));
     const kafleZestawow = zestawy.map(id=>{
       const s = CALC.set(id);
       const per = perMaszyna.map(x=>({m:x.m, n:x.wg[id]||0})).filter(x=>x.n>0);
@@ -5141,7 +5171,7 @@ function vSim(){
     const setRows=afterSets.map((a,k)=>{
       const b=beforeSets[k];
       return {label:a.s.name, v:a.c.fc||0, st:CALC.status(a.c.fc), before:b.c, after:a.c, go:{v:'sets',id:a.s.id}};
-    }).filter(r=>r.v>0).sort((x,y)=>y.v-x.v);
+    }).filter(r=>r.v>0).sort((x,y)=>y.v-x.v);   // ranking, jak na Foodcoście
 
     after('sim',()=>{ const el=document.getElementById('chSim'); if(el) wireChart(el,setRows,r=>
       `<b>${esc(r.label)}</b>food cost ${pct(r.before.fc)} → <b style="display:inline">${pct(r.after.fc)}</b><br>
@@ -5589,7 +5619,11 @@ function zaladunekVsSprzedaz(okno){
   const koniec = przesunISO(todayISO(), -1);
   const od = przesunISO(koniec, -(okno - 1));
   const zestawy = {}, automaty = {};
-  const we = (m, k) => m[k] || (m[k] = {zalSzt: 0, zalZl: 0, sprzSzt: 0, sprzZl: 0});
+  /* `zalKoszt` i `zalNetto` są po to, żeby policzyć food cost POSTAWIONEGO towaru:
+     ile kosztuje to, co stoi w szafkach, względem tego, co by wpłynęło po cennniku.
+     Ważony — suma kosztów ÷ suma przychodu netto, nigdy średnia z procentów. */
+  const we = (m, k) => m[k] || (m[k] = {zalSzt: 0, zalZl: 0, sprzSzt: 0, sprzZl: 0,
+                                        zalKoszt: 0, zalNetto: 0});
   const maszyny = active(DB.machines);
   let dniZal = 0;
 
@@ -5601,12 +5635,17 @@ function zaladunekVsSprzedaz(okno){
       const su = zalSuma(zal, m.id);
       const am = we(automaty, m.id);
       am.zalSzt += su.szt; am.zalZl += su.wartosc;
+      // `zalSuma` liczy to samo od strony szafek — koszt netto i przychód netto
+      // całego automatu — więc nie ma po co liczyć tego drugi raz.
+      am.zalKoszt += su.koszt; am.zalNetto += su.netto;
       Object.keys(su.wgZestawu).forEach(zid=>{
         const zz = we(zestawy, zid), ile = su.wgZestawu[zid];
         const zs = CALC.set(zid);
         const c = zs ? CALC.setCalc(zs, 'vending') : null;
         zz.zalSzt += ile;
         zz.zalZl += ile * ((c && c.priceGross) || 0);
+        zz.zalKoszt += ile * ((c && c.net) || 0);
+        zz.zalNetto += ile * ((c && c.priceNet) || 0);
       });
     });
   }
@@ -5632,18 +5671,32 @@ function zaladunekVsSprzedaz(okno){
 function kartaZaladunekVsSprzedaz(){
   const d = zaladunekVsSprzedaz(SPRZ_ZAL.okno);
   const zl_ = SPRZ_ZAL.miara === 'zl';
-  const licz = x => zl_ ? x.zl : x.szt;
   /* Bez groszy i z odstępem tysięcy. Ta karta porównuje rzędy wielkości, a nie wystawia
      rachunku — a „22 248,00 zł" na telefonie łamie się na dwie linie i każdy wiersz
      tabeli robi się dwa razy wyższy. */
-  const pisz = v => zl_ ? zlPul(v, 0) : grupuj(v);
+  const pisz = v => zl_
+    ? zlPul(v, 0).replace(/ (\S+)$/, '<span class="jm"> $1</span>')
+    : grupuj(v);
+
+  /* Food cost stoi tu KWOTOWO: ile złotówek z postawionego towaru to surowiec.
+     Procent jest przy każdym zestawie w jego karcie i na Foodcoście; tutaj pytanie
+     brzmi „ile pieniędzy leży w szafkach", więc odpowiedź też jest w pieniądzach
+     i da się ją dodać do sąsiednich kwot. Przy sztukach kolumny nie ma — nie ma
+     czego liczyć, a kolumna kresek byłaby gorsza niż jej brak. */
+  const fcKom = (x, pusto)=>{
+    if(!zl_) return '';
+    return `<td class="r num mut">${x.zalKoszt ? pisz(x.zalKoszt) : pusto}</td>`;
+  };
 
   const wiersz = (nazwa, dodatek, x)=>{
     const zal = zl_ ? x.zalZl : x.zalSzt, spr = zl_ ? x.sprzZl : x.sprzSzt;
     /* Bez załadunku nie ma mianownika i nie ma procentu. Zero w tym miejscu
        znaczyłoby „nic nie zeszło", a prawda jest inna: nie było czego sprzedawać. */
+    /* Kolumna food costu stoi zaraz za kwotą załadunku, bo mówi właśnie o niej:
+       postawiliśmy towar za tyle, a surowiec w nim kosztował tyle. */
     return `<tr><td>${esc(nazwa)}${dodatek}</td>
-      <td class="r num mut">${zal ? pisz(zal) : '<span class="mut">—</span>'}</td>
+      <td class="r num mut">${zal ? pisz(zal) : '<span class="mut">—</span>'}</td>${
+      fcKom(x, '<span class="mut">—</span>')}
       <td class="r num">${spr ? pisz(spr) : '<span class="mut">—</span>'}</td>
       <td class="r num">${zal ? pct(spr / zal, 0) : '<span class="mut">—</span>'}</td></tr>`;
   };
@@ -5652,26 +5705,39 @@ function kartaZaladunekVsSprzedaz(){
     const x = m[k];
     a2.zalSzt += x.zalSzt; a2.zalZl += x.zalZl;
     a2.sprzSzt += x.sprzSzt; a2.sprzZl += x.sprzZl;
-    return a2; }, {zalSzt: 0, zalZl: 0, sprzSzt: 0, sprzZl: 0});
+    a2.zalKoszt += x.zalKoszt; a2.zalNetto += x.zalNetto;
+    return a2; }, {zalSzt: 0, zalZl: 0, sprzSzt: 0, sprzZl: 0,
+                   zalKoszt: 0, zalNetto: 0});
 
   const stopka = (m, etykieta)=>{
     const x = suma(m);
     const zal = zl_ ? x.zalZl : x.zalSzt, spr = zl_ ? x.sprzZl : x.sprzSzt;
     return `<tfoot><tr class="suma"><td>${etykieta}</td>
-      <td class="r num">${zal ? pisz(zal) : '—'}</td>
+      <td class="r num">${zal ? pisz(zal) : '—'}</td>${fcKom(x, '—')}
       <td class="r num">${spr ? pisz(spr) : '—'}</td>
       <td class="r num">${zal ? pct(spr / zal, 0) : '—'}</td></tr></tfoot>`;
   };
 
   // Pusty nagłówek pierwszej kolumny nie mówi, co w niej stoi — a tabele są dwie
   // i różnią się właśnie tym.
-  const glowa = co => `<thead><tr><th>${co}</th><th class="r">Załadowano</th>
-    <th class="r">Sprzedano</th><th class="r">Zeszło</th></tr></thead>`;
+  const th = (pelne, krotkie)=> `<th class="r"><span class="pelna">${pelne}</span>` +
+    `<span class="krotka">${krotkie || pelne}</span></th>`;
+  const glowa = co => `<thead><tr><th>${co}</th>${th('Załadowano', 'Załad.')}${
+    zl_ ? th('Food cost', 'FC') : ''}${th('Sprzedano', 'Sprzed.')}${
+    th('Zeszło')}</tr></thead>`;
 
-  const wierszeZest = Object.keys(d.zestawy)
-    .map(zid=>({zid, x: d.zestawy[zid], s: CALC.set(zid)}))
-    .sort((a2, b2)=> (licz({szt: b2.x.sprzSzt, zl: b2.x.sprzZl}))
-                   - (licz({szt: a2.x.sprzSzt, zl: a2.x.sprzZl})))
+  /* Obie tabele dostają TEN SAM podział szerokości — inaczej „Sprzedano" w jednej
+     wypadałoby kilkadziesiąt pikseli obok „Sprzedano" w drugiej, a czyta się je
+     jedna pod drugą jak jedną tabelę. */
+  const kolumny = zl_
+    ? `<colgroup><col style="width:26%"><col style="width:19%"><col style="width:19%">
+       <col style="width:19%"><col style="width:17%"></colgroup>`
+    : `<colgroup><col style="width:34%"><col style="width:23%"><col style="width:23%">
+       <col style="width:20%"></colgroup>`;
+  const kolumn = zl_ ? 5 : 4;
+
+  const wierszeZest = wgZestawow(Object.keys(d.zestawy)
+      .map(zid=>({zid, x: d.zestawy[zid], s: CALC.set(zid)})), x=>x.zid)
     .map(({zid, x, s})=> wiersz(s ? s.name : '⚠ brak zestawu (' + zid + ')', '', x))
     .join('');
 
@@ -5685,6 +5751,7 @@ function kartaZaladunekVsSprzedaz(){
     opcje.map(([v, n])=>`<button type="button" data-v="${v}" class="${
       String(SPRZ_ZAL[klucz === 'zalokno' ? 'okno' : 'miara']) === String(v)
         ? 'on' : ''}">${n}</button>`).join('')}</div>`;
+
 
   return `<div class="card" style="margin-top:12px">
     <div class="row" style="justify-content:space-between;align-items:center;
@@ -5700,16 +5767,21 @@ function kartaZaladunekVsSprzedaz(){
       esc(dataKrotko(d.koniec))}, ${grupuj(d.dniZal)} ${
       mnoga(d.dniZal, 'dzień z załadunkiem', 'dni z załadunkiem', 'dni z załadunkiem')}.
       Dzień dzisiejszy nie wchodzi: towar stoi od rana, a sprzedaje się do wieczora.
-      ${zl_ ? 'Złotówki po lewej to cennik, po prawej to, co naprawdę wpłynęło — różnicę robią kody rabatowe.'
+      ${zl_ ? `Złotówki po lewej to cennik, po prawej to, co naprawdę wpłynęło — różnicę
+              robią kody rabatowe. <b>Food cost</b> to <b>kwota</b>: ile z postawionego
+              towaru kosztował surowiec, netto, według aktualnych cen składników.
+              Nie jest to procent — tę samą rzecz dla jednego zestawu widać w jego karcie.`
             : 'Sztuka to jedna szafka: tyle pudełek postawiliśmy, tyle z nich zeszło.'}</div>
 
     <h3 style="margin:0 0 6px">Zestawy</h3>
-    <div class="tw"><table data-tbl="zalZest">${glowa('Zestaw')}<tbody>${wierszeZest
-      || '<tr><td colspan="4" class="empty">W tym oknie nic nie zeszło.</td></tr>'}</tbody>
+    <div class="tw"><table data-tbl="zalZest" class="tabzal${zl_ ? ' zl' : ''}">${
+      kolumny}${glowa('Zestaw')}<tbody>${wierszeZest
+      || `<tr><td colspan="${kolumn}" class="empty">W tym oknie nic nie zeszło.</td></tr>`}</tbody>
       ${stopka(d.zestawy, 'Razem')}</table></div>
 
     <h3 style="margin:14px 0 6px">Automaty</h3>
-    <div class="tw"><table data-tbl="zalAut">${glowa('Automat')}<tbody>${wierszeAut}</tbody>
+    <div class="tw"><table data-tbl="zalAut" class="tabzal${zl_ ? ' zl' : ''}">${
+      kolumny}${glowa('Automat')}<tbody>${wierszeAut}</tbody>
       ${stopka(d.automaty, 'Razem')}</table></div>
 
     <div class="hint" style="margin-top:10px">Załadunek liczy się z <b>planu tygodnia</b>,
@@ -6091,15 +6163,16 @@ function zbierzRaport(mid){
 const nazwaZestawu = zid => { const s = CALC.set(zid);
   return s ? s.name : '⚠ brak zestawu (' + zid + ')'; };
 
-/* Kolejność wierszy bierze się z łącznej sprzedaży — to jedyna liczba, która porządkuje
-   tabelę tak samo bez względu na to, na którą z trzech miar się patrzy. */
-const posortuj = w => w.sort((a,b)=>b.suma - a.suma);
+/* Kolejność wierszy to kolejność z edycji zestawów. Malejąco po łącznej sprzedaży
+   tabela ustawiała się inaczej przy każdym zakresie i inaczej każdego dnia — a stoi
+   na ekranie obok dwóch innych zestawień tych samych zestawów. */
+const posortuj = w => wgZestawow(w, x=>x.zid);
 
 /** Układ „wg automatów": jeden automat (albo wszystkie razem), kolumny to dni tygodnia. */
 function daneRaportu(mid){
   const z = zbierzRaport(mid);
   const wiersze = posortuj(z.lista.map(zid=>({
-    nazwa: nazwaZestawu(zid), suma: z.proby[zid].suma,
+    zid: zid, nazwa: nazwaZestawu(zid), suma: z.proby[zid].suma,
     d: z.proby[zid].dzien.map(trojka)})));
   return Object.assign({}, z, {
     naglowki: DNI_TYG.slice(),
@@ -6116,7 +6189,7 @@ function daneRaportuDnia(n){
   const kom = (x, zid) => !x.ileDnia[n] ? null
     : trojka(x.proby[zid] ? x.proby[zid].dzien[n] : new Array(x.ileDnia[n]).fill(0));
   const wiersze = posortuj(all.lista.map(zid=>({
-    nazwa: nazwaZestawu(zid),
+    zid: zid, nazwa: nazwaZestawu(zid),
     suma: all.proby[zid].dzien[n].reduce((a,b)=>a + b, 0),
     d: wg.map(x=>kom(x, zid))})));
   return Object.assign({}, all, {
@@ -7578,10 +7651,10 @@ function vSprzedaz(){
       <td class="r num">${x.eldrut ? zl(x.eldrut) : '<span class="mut">—</span>'}</td></tr>`;
   }).join('');
 
-  const wierszZest = Object.keys(wgZestawu).map(zid=>{
+  const wierszZest = wgZestawow(Object.keys(wgZestawu).map(zid=>{
     const s = CALC.set(zid), x = wgZestawu[zid];
-    return {n: s ? s.name : '⚠ brak zestawu (' + zid + ')', x};
-  }).sort((a,b)=>b.x.n - a.x.n).map(({n, x})=>`<tr><td>${esc(n)}</td>
+    return {zid, n: s ? s.name : '⚠ brak zestawu (' + zid + ')', x};
+  }), x=>x.zid).map(({n, x})=>`<tr><td>${esc(n)}</td>
       <td class="r num">${x.n}</td>
       <td class="r num">${zl(x.cennik)}</td>
       <td class="r num">${zl(x.eldrut)}</td></tr>`).join('');
