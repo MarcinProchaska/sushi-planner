@@ -328,6 +328,32 @@ th.c,td.c{text-align:center;width:34px;padding-left:6px;padding-right:6px}
    Stała siatka je zestraja i przy okazji kończy z przyciskami łamanymi na dwie linie:
    kolumna działań ma tyle miejsca, ile potrzebują dwa przyciski obok siebie. */
 .tabpoz{table-layout:fixed;min-width:820px}
+/* Karta „Z załadunku zeszło" ma DWIE tabele jedna pod drugą i czyta się je jak jedną:
+   wzrok schodzi kolumną „Zeszło" przez zestawy i leci dalej przez automaty. Każda
+   licząca szerokość z własnej treści stawiała te same kolumny w innych miejscach —
+   nazwy automatów są dłuższe od nazw zestawów, więc liczby rozjeżdżały się o kilkadziesiąt
+   pikseli. Stąd stała siatka i ten sam `colgroup` w obu tabelach. Minimalna szerokość
+   trzyma kolumny czytelne na telefonie — wtedy karta przewija się w bok, zamiast
+   ściskać „19 730 zł" do dwóch linii. */
+.tabzal{table-layout:fixed}
+.tabzal .krotka{display:none}
+/* Pięć kolumn mieści się na telefonie tylko wtedy, gdy kwota nie powtarza „zł"
+   w każdej komórce — że kolumna jest w złotówkach, mówi pastylka nad tabelą
+   i podpowiedź pod nią. Przewijanie w bok schowałoby „Zeszło" i „Food cost",
+   czyli dwie kolumny, dla których ta karta w ogóle powstała. */
+@media (max-width:480px){
+  .tabzal{font-size:11px}
+  .tabzal td, .tabzal th{padding:7px 5px}
+  .tabzal .jm{display:none}
+  /* Kolumna liczbowa ma tu około 53 px na tekst, a „Załadowano" potrzebuje 65 px
+     przy dziesięciu pikselach pisma — jedno słowo nie ma gdzie się złamać, więc
+     wchodziło na sąsiedni nagłówek. Na telefonie pokazujemy skrót; o tym, który
+     wariant jest widoczny, decyduje CSS, bo układu nie wolno zgadywać w JavaScripcie. */
+  .tabzal th{font-size:10px;white-space:normal;line-height:1.25}
+  .tabzal th.sortable::after{margin-left:3px}
+  .tabzal .pelna{display:none}
+  .tabzal .krotka{display:inline}
+}
 .tabpoz th,.tabpoz td{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* Jedyna kolumna, która może się złamać: nazwa fakturowa jest tym, po czym pozycję się
    poznaje, więc urwana wielokropkiem byłaby gorsza niż w dwóch liniach. */
