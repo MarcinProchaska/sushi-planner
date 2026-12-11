@@ -5392,7 +5392,10 @@ with sync_playwright() as p:
     pg.evaluate("() => { SPRZ_ZAL.miara = 'zl'; render(); }"); odswiez(pg, 300)
     zlote = pg.evaluate("""() => {
       const z = document.querySelector('table[data-tbl="zalZest"]');
-      const l = [...z.tBodies[0].rows, ...z.tFoot.rows].flatMap(r => [...r.cells].slice(1, 3))
+      // Trzy pierwsze kolumny liczbowe to pieniądze: załadunek, jego koszt i sprzedaż.
+      // Procent stoi tylko w ostatniej („Zeszło") i kwotą nie jest.
+      const l = [...z.tBodies[0].rows, ...z.tFoot.rows]
+                  .flatMap(r => [r.cells[1], r.cells[2], r.cells[3]])
                   .map(c => c.textContent.trim()).filter(t => t !== '—');
       return {wszystkie: l.every(t => t.indexOf('zł') >= 0), ile: l.length,
               // Bez groszy: „22 248,00 zł" łamie wiersz na telefonie na dwie linie.
@@ -5400,6 +5403,92 @@ with sync_playwright() as p:
     check('przełącznik przestawia na złotówki KAŻDĄ kwotę w tabeli',
           zlote['wszystkie'] is True and zlote['ile'] >= 4, zlote)
     check('a kwoty idą bez groszy', zlote['grosze'] == [], zlote)
+
+    # --- wyrównanie kolumn obu tabel ---
+    # Tabele stoją jedna pod drugą i czyta się je jak jedną: wzrok schodzi kolumną
+    # „Zeszło" przez zestawy i leci dalej przez automaty. Nazwy automatów są dłuższe
+    # od nazw zestawów, więc przy szerokości liczonej z treści te same kolumny
+    # wypadały kilkadziesiąt pikseli obok siebie. Mierzymy osie, nie oglądamy zrzutu.
+    osie = """() => {
+      const sr = t => [...document.querySelector('table[data-tbl="' + t + '"]')
+          .tHead.rows[0].cells].map(c => { const r = c.getBoundingClientRect();
+            return Math.round((r.left + r.right) / 2); });
+      const a = sr('zalZest'), b = sr('zalAut');
+      return {ile: a.length, rowne: b.length === a.length
+              && a.every((v, i) => Math.abs(v - b[i]) < 1)}; }"""
+    pg.evaluate("() => { SPRZ_ZAL.miara = 'szt'; render(); }"); odswiez(pg, 300)
+    szt4 = pg.evaluate(osie)
+    check('w sztukach obie tabele mają cztery kolumny w tych samych osiach',
+          szt4['ile'] == 4 and szt4['rowne'] is True, szt4)
+    pg.evaluate("() => { SPRZ_ZAL.miara = 'zl'; render(); }"); odswiez(pg, 300)
+    zl5 = pg.evaluate(osie)
+    check('w złotówkach dochodzi piąta kolumna i osie dalej się zgadzają',
+          zl5['ile'] == 5 and zl5['rowne'] is True, zl5)
+
+    # --- food cost załadunku: KWOTA, nie procent ---
+    # Kolumna odpowiada na pytanie „ile pieniędzy leży w szafkach w postaci surowca",
+    # więc jest w złotówkach i daje się dodać do sąsiednich kwot. Procent od tego samego
+    # jest w karcie zestawu i na Foodcoście — tutaj byłby inną jednostką w rzędzie kwot.
+    fc = pg.evaluate("""() => {
+      const d = zaladunekVsSprzedaz(7);
+      const we = zid => { const s = CALC.set(zid), c = CALC.setCalc(s, 'vending');
+        const x = d.zestawy[zid];
+        return {szt: x.zalSzt, net: c.net, brutto: c.gross, koszt: x.zalKoszt}; };
+      const a = we(active(DB.sets)[0].id), b = we(active(DB.sets)[1].id);
+      const suma = Object.keys(d.zestawy).reduce((s, k)=> s + d.zestawy[k].zalKoszt, 0);
+      const kom = [...document.querySelector('table[data-tbl="zalZest"]')
+          .tBodies[0].rows].map(r => r.cells[2].textContent.trim());
+      const stopka = document.querySelector('table[data-tbl="zalZest"]')
+          .tFoot.rows[0].cells[2].textContent.trim();
+      return {a: a, b: b, suma: suma, kom: kom, stopka: stopka,
+              pisz: zlPul(a.koszt, 0), piszSuma: zlPul(suma, 0)}; }""")
+    check('koszt załadunku to koszt jednej sztuki razy liczba sztuk',
+          abs(fc['a']['koszt'] - fc['a']['szt'] * fc['a']['net']) < 1e-9, fc['a'])
+    # Koszt składników jest NETTO — brutto podniosłoby go o stawkę VAT, a to już
+    # byłaby inna liczba niż ta, którą pokazuje karta zestawu.
+    check('i jest liczony netto, nie brutto',
+          abs(fc['a']['koszt'] - fc['a']['szt'] * fc['a']['brutto']) > 1,
+          (fc['a']['koszt'], fc['a']['szt'] * fc['a']['brutto']))
+    # Największa zaleta kwoty nad procentem: wiersze się DODAJĄ. Stopka musi być
+    # sumą kolumny co do grosza, a nie żadną średnią.
+    check('stopka to suma kolumny, bo kwoty się dodają',
+          abs(fc['suma'] - (fc['a']['koszt'] + fc['b']['koszt'])) < 1e-9,
+          (fc['suma'], fc['a']['koszt'], fc['b']['koszt']))
+    check('w komórce stoi ta kwota, zaokrąglona i z odstępem tysięcy',
+          fc['kom'][0] == fc['pisz'] and fc['stopka'] == fc['piszSuma'],
+          (fc['kom'], fc['pisz'], fc['stopka']))
+    check('a nie procent', all('%' not in k for k in fc['kom']), fc['kom'])
+
+    check('sprzedaż nie rusza food costu załadunku', pg.evaluate("""([b, m0]) => {
+      const przed = zaladunekVsSprzedaz(7);
+      const fc = x => x.zalKoszt;
+      const bylo = [fc(przed.zestawy[b]), fc(przed.automaty[m0])];
+      const sek = g => Math.floor(new Date(przesunISO(todayISO(), -1)
+                                           + 'T' + g + ':00').getTime() / 1000);
+      SPRZ_WYK['t0'] = {czas: sek('13:00'), kwota: 10, maszyna: m0, zestaw: b};
+      SPRZ_WYK['t9'] = {czas: sek('14:00'), kwota: 500, maszyna: m0};
+      SPRZ = SPRZ_WYK;
+      const po = zaladunekVsSprzedaz(7);
+      const jest = [fc(po.zestawy[b]), fc(po.automaty[m0])];
+      // ...ale sam utarg urosnąć musi, inaczej asercja przechodziłaby na danych,
+      // których w ogóle nie dołożyliśmy.
+      const utarg = po.automaty[m0].sprzZl - przed.automaty[m0].sprzZl;
+      render();
+      return bylo[0] === jest[0] && bylo[1] === jest[1] && Math.abs(utarg - 510) < 1e-9;
+      }""", [stanZ['b'], stanZ['m0']])); odswiez(pg, 400)
+    check('kolumna stoi zaraz za kwotą załadunku, bo o niej mówi', pg.evaluate("""() => {
+      const t = document.querySelector('table[data-tbl="zalZest"]');
+      // Nagłówek niesie dwa warianty napisu — pełny i skrócony na telefon. Pytamy
+      // o pełny, bo to on mówi, co w kolumnie stoi.
+      return [...t.tHead.rows[0].cells].map(c => { const p = c.querySelector('.pelna');
+        return (p || c).textContent.trim(); }).join('|'); }""")
+        == 'Zestaw|Załadowano|Food cost|Sprzedano|Zeszło')
+    check('przy sztukach kolumny food costu nie ma', pg.evaluate("""() => {
+      SPRZ_ZAL.miara = 'szt'; render();
+      const t = document.querySelector('table[data-tbl="zalZest"]');
+      return t.tHead.rows[0].cells.length === 4
+             && t.closest('.card').textContent.indexOf('Food cost') < 0; }"""))
+    pg.evaluate("() => { delete SPRZ_WYK['t0']; delete SPRZ_WYK['t9']; SPRZ = SPRZ_WYK; }")
 
     pg.evaluate("""() => {
       const z = window.__zapasZal;
@@ -5412,6 +5501,147 @@ with sync_playwright() as p:
       clearTimeout(SRV.timer); SRV.dirty = false;
       SRV.pushNow = z.push; SRV.pull = z.pull;
       delete window.__zapasZal;
+      save(); go('dHome'); }"""); odswiez(pg, 300)
+
+    sekcja('KOLEJNOŚĆ ZESTAWÓW: JEDNA, Z EDYCJI')
+    # Zestawy ustawia się na liście w Edycji i KAŻDE zestawienie trzyma się tej kolejności.
+    # Fikstura jest ułożona przeciwnie: pierwszy zestaw w katalogu sprzedaje się najsłabiej
+    # i ma najwyższą cenę, więc każde sortowanie „malejąco po wartości" odwróciłoby tabelę
+    # i asercja o rosnących pozycjach by tego nie przepuściła.
+    kol = pg.evaluate("""() => {
+      window.__zapasKol = {sets: DB.sets.slice(), layout: DB.vending.layout, loads: DB.loads,
+        week: DB.week, sprz: SPRZ, wyk: SPRZ_WYK, mies: SPRZ_MIES, blad: SPRZ_BLAD,
+        zal: Object.assign({}, SPRZ_ZAL), zakres: Object.assign({}, SPRZ_ZAKRES),
+        tryb: PACK_TRYB, selLoad: SEL.load, selMach: SEL.mach, day: DAY,
+        on: SRV.on, user: SRV.user, push: SRV.pushNow, pull: SRV.pull};
+      SRV.pushNow = async () => {}; SRV.pull = async () => {};
+      // Trzy zestawy przestawione NA ODWRÓT względem tego, jak leżały — żeby żadne
+      // zestawienie nie mogło trafić w dobrą kolejność przypadkiem.
+      const trzy = active(DB.sets).slice(0, 3);
+      const reszta = DB.sets.filter(x => trzy.indexOf(x) < 0);
+      DB.sets = trzy.slice().reverse().concat(reszta);
+      const z = DB.sets.slice(0, 3);
+      // Cennik jest WSPÓLNY dla całej suity — bez odłożenia wywraca sekcję o food coście
+      // dodatków tysiąc wierszy dalej. Odkładamy same obiekty cen, bo podmieniamy je
+      // na nowe, a nie poprawiamy w miejscu.
+      window.__zapasKol.ceny = z.map(x => ({zestaw: x, ceny: x.prices}));
+      // Cena maleje wzdłuż katalogu: food cost rośnie, więc i on ustawiłby tabelę odwrotnie.
+      [90, 60, 30].forEach((c, i) => { z[i].prices = Object.assign({}, z[i].prices,
+                                                                   {vending: c}); });
+      // Szafki NA ODWRÓT względem katalogu i w różnej liczbie: kolejność wpisywania
+      // (po numerach szafek) daje z[2], z[1], z[0], a sortowanie malejąco po liczbie
+      // szafek — to samo. Z równą liczbą szafek obie wersje kodu dawały ten sam wynik
+      // i cztery asercje przechodziły także na kodzie sprzed zmiany.
+      DB.vending.layout = {1: z[2].id, 2: z[2].id, 3: z[2].id,
+                           4: z[1].id, 5: z[1].id, 6: z[0].id};
+      const zal = nowyZaladunek('Kolejność');
+      DB.loads = [zal]; DB.week = {};
+      DNI.forEach(d => { DB.week[d.k] = zal.id; });
+      SEL.load = zal.id; SEL.mach = active(DB.machines)[0].id;
+      // Sprzedaż rośnie wzdłuż katalogu: 1, 2, 3 sztuki — i to KAŻDEGO z siedmiu dni,
+      // żeby każdy dzień tygodnia miał dane. Raport „wg dni tygodnia" pokazuje jeden
+      // dzień; z sprzedażą tylko z wczoraj sumy pozostałych dni wychodziły zerami,
+      // remisowały i sortowanie nie miało czego odwracać.
+      const wcz = przesunISO(todayISO(), -1);
+      const m0 = active(DB.machines)[0].id;
+      SPRZ_WYK = {}; let nr = 0;
+      for(let dzien = 1; dzien <= 7; dzien++){
+        const iso = przesunISO(todayISO(), -dzien);
+        z.forEach((zs, i) => { for(let k = 0; k <= i; k++)
+          SPRZ_WYK['k' + (nr++)] = {
+            czas: Math.floor(new Date(iso + 'T1' + (2 + k) + ':00:00').getTime() / 1000),
+            kwota: 10 * (i + 1), maszyna: m0, zestaw: zs.id}; });
+      }
+      SPRZ = SPRZ_WYK; SPRZ_BLAD = null; SPRZ_MIES = wcz.slice(0, 7);
+      SPRZ_ZAKRES.raport = 7; SPRZ_ZAL = {okno: 7, miara: 'szt'};
+      SRV.on = true; SRV.user = {email:'szef@lokal.pl', role:'owner'};
+      save();
+      return {katalog: DB.sets.map(x => x.name), trzy: z.map(x => x.name)}; }""")
+    katalog = kol['katalog']
+
+    def wgEdycji(etykieta, nazwy, ile=3):
+        """Pozycje w katalogu muszą rosnąć — kolejność wyświetlania zgadza się z edycją."""
+        poz = [katalog.index(n) for n in nazwy if n in katalog]
+        check(etykieta, len(poz) >= ile and all(poz[i] < poz[i + 1] for i in range(len(poz) - 1)),
+              (nazwy, poz))
+
+    kolumna = """(s) => [...document.querySelectorAll(s)].map(c => c.textContent.trim())"""
+
+    # Wykresy słupkowe są WYJĄTKIEM od tej reguły — zostają rankingami (decyzja
+    # właściciela). Asercja pilnuje wyjątku tak samo, jak reszta pilnuje reguły:
+    # inaczej następna porządkująca zmiana zrównałaby je po cichu z tabelami.
+    malejaco = """(s) => { const v = [...document.querySelectorAll(s)]
+        .map(t => parseFloat(t.textContent.replace(',', '.')));
+      return v.length > 3 && v.every((x, i) => i === 0 || v[i - 1] >= x); }"""
+    pg.evaluate("() => go('dash')"); odswiez(pg, 400)
+    check('wykres food costu zostaje rankingiem, od najgorszego',
+          pg.evaluate(malejaco, "#chSets svg text.val"))
+
+    pg.evaluate("() => go('vend', active(DB.machines)[0].id)"); odswiez(pg, 400)
+    wgEdycji('podsumowanie zestawów w automacie też', pg.evaluate(
+        kolumna, 'table[data-tbl="vendsum"] tbody tr td:first-child'))
+
+    pg.evaluate("() => go('load', DB.loads[0].id)"); odswiez(pg, 400)
+    wgEdycji('rozpiska „Do przygotowania" też', pg.evaluate(
+        kolumna, 'table[data-tbl="rzest"] tbody tr td:first-child'))
+
+    pg.evaluate("() => { PACK_TRYB = 'mach'; DAY = todayISO(); go('dPack'); }")
+    odswiez(pg, 400)
+    wgEdycji('kafelek automatu na Pakowaniu wylicza zestawy po kolei', pg.evaluate(
+        kolumna, '.tiles-grid .card:first-child .kv span:first-child'))
+    pg.evaluate("() => { PACK_TRYB = 'zest'; render(); }"); odswiez(pg, 400)
+    wgEdycji('i same kafelki zestawów stoją w tej kolejności', pg.evaluate(
+        kolumna, '.tiles-grid .card .dz-head a'))
+
+    pg.evaluate("() => { simState.pct = 10; go('sim'); }"); odswiez(pg, 500)
+    check('wykres symulacji tak samo', pg.evaluate(malejaco, "#chSim svg text.val"))
+
+    pg.evaluate("() => go('sprzedaz')"); odswiez(pg, 600)
+    wgEdycji('tabela „Wg zestawów" na Sprzedaży też', pg.evaluate(
+        kolumna, 'table[data-tbl="sprzZest"] tbody tr td:first-child'))
+    wgEdycji('raport sprzedaży wg automatów też', pg.evaluate(
+        kolumna, 'table[data-tbl="sprzRaport"] tbody tr td:first-child'))
+    wgEdycji('karta „Z załadunku zeszło" też', pg.evaluate(
+        kolumna, 'table[data-tbl="zalZest"] tbody tr td:first-child'))
+    # Drugi układ raportu ma własnego budowniczego wierszy, więc własną asercję.
+    pg.evaluate("""() => { document.querySelector('[data-wg] button[data-w="dzien"]').click(); }""")
+    odswiez(pg, 700)
+    wgEdycji('i raport wg dni tygodnia, bo to osobny rachunek', pg.evaluate(
+        kolumna, 'table[data-tbl="sprzRaport"] tbody tr td:first-child'))
+    pg.evaluate("""() => document.querySelector('[data-wg] button[data-w="aut"]').click()""")
+    odswiez(pg, 500)
+
+    # Fikstura naprawdę byłaby odwrócona przez stare sortowanie — inaczej wszystkie
+    # asercje wyżej przechodziłyby także na kodzie sprzed zmiany.
+    check('fikstura ustawia sprzedaż odwrotnie do katalogu', pg.evaluate("""() => {
+      const d = zaladunekVsSprzedaz(7), z = DB.sets.slice(0, 3);
+      const ile = zs => (d.zestawy[zs.id] || {sprzSzt: 0}).sprzSzt;
+      return ile(z[0]) < ile(z[1]) && ile(z[1]) < ile(z[2]); }"""))
+
+    # Zestaw skasowany z katalogu idzie na koniec, ale nie wypada: jego sprzedaż
+    # się wydarzyła i pieniądze wpłynęły.
+    check('zestaw spoza katalogu ląduje na końcu, a nie znika',
+          pg.evaluate("() => pozZestawu('nie-ma-takiego') > pozZestawu(DB.sets[0].id)"))
+    # Kolejność w `DB` to dane, nie widok — porządkowanie wiersza tabeli nie może
+    # przestawić katalogu pod spodem.
+    check('porządkowanie nie rusza tablicy, którą dostało', pg.evaluate("""() => {
+      const we = [DB.sets[2].id, DB.sets[0].id, DB.sets[1].id], kopia = we.slice();
+      const wy = wgZestawow(we);
+      return we.join() === kopia.join() && wy[0] === DB.sets[0].id
+             && wy[2] === DB.sets[2].id; }"""))
+
+    pg.evaluate("""() => {
+      const z = window.__zapasKol;
+      DB.sets = z.sets; DB.vending.layout = z.layout; DB.loads = z.loads; DB.week = z.week;
+      // Po identyczności, nie po miejscu na liście: tę listę sami odwróciliśmy.
+      z.ceny.forEach(o => { o.zestaw.prices = o.ceny; });
+      SPRZ = z.sprz; SPRZ_WYK = z.wyk; SPRZ_MIES = z.mies; SPRZ_BLAD = z.blad;
+      SPRZ_ZAL = z.zal; SPRZ_ZAKRES = z.zakres; PACK_TRYB = z.tryb;
+      SEL.load = z.selLoad; SEL.mach = z.selMach; DAY = z.day; simState.pct = 0;
+      SRV.on = z.on; SRV.user = z.user;
+      clearTimeout(SRV.timer); SRV.dirty = false;
+      SRV.pushNow = z.push; SRV.pull = z.pull;
+      delete window.__zapasKol;
       save(); go('dHome'); }"""); odswiez(pg, 300)
 
     sekcja('ZAKUPY: PLIKI PACZEK GRUPUJĄ SIĘ PO NAZWIE')
