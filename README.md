@@ -1269,8 +1269,10 @@ i zaniżałby sobie każdą liczbę tym mocniej, im krócej działa.
 **Liczymy sztuki, nie złotówki.** Ten raport odpowiada na pytanie „czego naładować na sobotę",
 a nie „ile wpłynęło" — od kwot jest cała reszta ekranu.
 
-**Kolejność wierszy bierze się z łącznej sprzedaży** — to jedyna liczba, która porządkuje
-tabelę tak samo bez względu na to, na którą z trzech miar się patrzy.
+**Kolejność wierszy to kolejność z edycji zestawów** (1.123.0) — ta sama, co na liście
+Zestawów i w każdym innym zestawieniu. Malejąco po łącznej sprzedaży tabela ustawiała się
+inaczej przy każdym zakresie i inaczej każdego dnia, a stoi na ekranie obok dwóch innych
+zestawień tych samych zestawów.
 
 Przycisk **⎙ PDF** przy raporcie robi z niego kartkę — tym samym Gotenbergiem i z tą samą
 główką, co sześć wydruków z kuchni. **Kartka niesie wszystkie przekroje po kolei**, w układzie
@@ -1317,7 +1319,10 @@ Razem                    210         125      60%
 **Dwie tabele, ten sam rachunek w innym przekroju**: po zestawach („czego ładować więcej")
 i po automatach („gdzie towar stoi na darmo"). Stopki obu muszą dać tę samą liczbę — to
 kontrola, którą widzi człowiek: rozjazd znaczy, że jakaś sprzedaż ma zestaw bez automatu
-albo odwrotnie.
+albo odwrotnie. Obie mają **wspólną siatkę kolumn** (1.124.0): nazwy automatów są dłuższe
+od nazw zestawów, więc przy szerokości liczonej z treści te same kolumny wypadały kilkadziesiąt
+pikseli obok siebie — a czyta się je jedna pod drugą, schodząc wzrokiem w dół kolumny.
+Test mierzy osie nagłówków obu tabel na żywo i wymaga zera różnicy.
 
 **Dwa okna i dwie miary.** Okno — 7 albo 30 dni — i miara: sztuki albo złotówki. Sztuka to
 jedna szafka: tyle pudełek postawiliśmy, tyle z nich zeszło. Złotówki po lewej idą
@@ -1336,6 +1341,22 @@ licznika, ani do mianownika**, a karta podaje, ile dni z załadunkiem złożyło
 Zero w mianowniku dzieliłoby przez zero; pełny automat kłamałby o towarze, którego tam nie
 było. Dlatego wiersz bez załadunku pokazuje **kreskę, nie 0%**: „nic nie zeszło" i „nie było
 czego sprzedawać" to dwie różne rzeczy.
+
+**Przy złotówkach dochodzi kolumna Food cost** (1.124.0) — i jest to **kwota, nie procent**:
+ile z postawionego towaru kosztował surowiec, netto, po aktualnych cenach składników. Stoi
+zaraz za kwotą załadunku, bo mówi właśnie o niej: postawiliśmy towar za 161 640 zł, a surowiec
+w nim kosztował 34 594 zł. Procent od tej samej rzeczy jest w karcie każdego zestawu i na
+ekranie Foodcostu; w rzędzie kwot byłby inną jednostką, a kwoty mają tę przewagę, że **się
+dodają** — stopka jest zwykłą sumą kolumny, nie średnią, której nikt nie umie sprawdzić w głowie.
+
+Sprzedaż tej kolumny **nie rusza** — ani rabaty, ani sprzedaż bez rozpoznanego zestawu.
+To jest pytanie o towar na półce („ile pieniędzy leży w szafkach"), a nie o utarg; na pytanie
+o utarg odpowiadają dwie kolumny obok. W tabeli automatów liczba będzie w każdym wierszu
+ta sama, dopóki wszystkie automaty mają zaznaczone te same szafki — układ szafek jest jeden
+dla całej sieci, więc różnicę zrobi dopiero automat ładowany w połowie.
+
+Przy sztukach kolumny nie ma: nie ma z czego jej policzyć, a kolumna kresek byłaby gorsza
+niż jej brak.
 
 **Ponad 100% znaczy, że szafkę uzupełniono w ciągu dnia.** Nie jest to błąd ani wynik do
 poprawienia — jest to jedyny sygnał, że plan tygodnia jest w tym miejscu za ciasny.
@@ -2732,6 +2753,29 @@ w liście przefiltrowanej wyszukiwarką albo archiwum trafia we właściwe miejs
 Kolejność widać tam, gdzie pracuje: **Pulpit → Rolki** układa się w kolejności zwijania
 (nie od największej ilości), **Pulpit → Zestawy** w kolejności z listy zestawów, a skład
 rolki i zestawu ma ponumerowane wiersze.
+
+#### Jedna kolejność zestawów w całej aplikacji (1.123.0)
+
+Zestawy ustawia się w jednym miejscu — na liście Zestawów w Edycji — i **każde zestawienie
+w aplikacji trzyma się tej kolejności**: podsumowanie zestawów w automacie, rozpiska
+„Do przygotowania", oba kafelki Pakowania, tabela „Wg zestawów" na Sprzedaży, raport
+sprzedaży w obu układach (ekran i wydruk), karta „Z załadunku zeszło", tabela tygodnia
+i wszystkie wydruki z kuchni.
+
+Wcześniej połowa z nich sortowała malejąco po wartości — raz po sprzedaży, raz po liczbie
+szafek, raz po food coście. Każdy ekran ustawiał wtedy zestawy inaczej, a ten sam ekran
+inaczej każdego dnia: dwóch kart obok siebie nie dało się przejść wzrokiem, a żadnej
+porównać z listą zestawów. Zestaw szukało się od nowa w każdej tabeli zamiast wiedzieć,
+że jest trzeci od góry.
+
+Decyduje jedna funkcja — `pozZestawu()` — więc zestaw **skasowany z katalogu idzie na
+koniec, ale nie wypada** z zestawienia: jego sprzedaż się wydarzyła i pieniądze wpłynęły.
+Porządkowanie zawsze dostaje kopię listy: kolejność w bazie to dane, nie widok.
+
+**Dwa wyjątki.** Sortowanie klikiem w główkę tabeli zostaje bez zmian — tam kolejność
+wybiera człowiek na chwilę. I **wykresy słupkowe food costu** (Foodcost, Symulacja), które
+są rankingami i stoją malejąco: najdłuższy słupek u góry czyta się jednym spojrzeniem,
+a tabele z tymi samymi zestawami i tak leżą obok w kolejności z listy.
 
 ### Wydruk receptur (PDF)
 
