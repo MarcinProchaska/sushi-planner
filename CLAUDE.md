@@ -45,8 +45,8 @@ Nigdy nie zapisuj pliku „w ciemno". Jeśli wzorzec nie pasuje dokładnie raz �
 
 | Skrypt | Co sprawdza | Czas |
 |---|---|---|
-| `test-offline.py` | 1657 asercji, Playwright, tryb offline | ~80 s |
-| `test-serwer.py` | 542 asercje, end-to-end trybu serwerowego, wszystkie trasy API | ~70 s |
+| `test-offline.py` | 1680 asercji, Playwright, tryb offline | ~80 s |
+| `test-serwer.py` | 541–542 asercje, end-to-end trybu serwerowego, wszystkie trasy API | ~70 s |
 | `test-aktualizacji.sh` | pełny cykl samoaktualizacji na prawdziwym repo git | dłużej |
 
 Do iterowania nad jedną rzeczą: `test-offline.py --do NAZWA_SEKCJI` (≈6 s).
@@ -378,6 +378,55 @@ Do iterowania nad jedną rzeczą: `test-offline.py --do NAZWA_SEKCJI` (≈6 s).
   Wszystkie sprzedaże w suicie serwerowej mają `czas: teraz`, więc karta „Z załadunku zeszło"
   stała cała w kreskach i pięć asercji przechodziło, nie sprawdzając niczego. Zanim
   sprawdzisz okno porównawcze, wyślij wpis sprzed dwóch dni.
+
+- **Kolejność zestawów jest JEDNA i pochodzi z edycji** (`DB.sets`, lista Zestawów,
+  „⇅ Kolejność"). Każde zestawienie idzie przez `pozZestawu()` / `wgZestawow()` — osiem
+  miejsc sortowało dotąd malejąco po wartości, każde po innej (sprzedaż, liczba szafek,
+  food cost), więc ten sam zestaw stał w każdej tabeli gdzie indziej. Wyjątki są dwa
+  i oba celowe: sortowanie klikiem w główkę tabeli oraz wykresy słupkowe food costu
+  (Foodcost, Symulacja), które zostają rankingami — tak zdecydował właściciel.
+  Dopisując zestawienie zestawów, nie pisz własnego `sort` — zawołaj `wgZestawow`.
+- **Fikstura z remisami nie sprawdza kolejności.** Pierwsza wersja sekcji o kolejności
+  dawała każdemu zestawowi jedną szafkę i sprzedaż tylko z wczoraj: przy remisach
+  `Array.sort` jest stabilny, więc stare sortowanie zwracało dokładnie tę kolejność,
+  co nowe, i CZTERY asercje z dziesięciu przechodziły także na kodzie sprzed zmiany.
+  Reguła: **nową asercję puść na kodzie SPRZED zmiany** (`git checkout HEAD -- part2.js`,
+  `assemble.py`, `--do SEKCJA`, potem z powrotem) i policz, ile się wywróciło. Asercja,
+  która przechodzi przed poprawką i po niej, nie pilnuje niczego.
+- **Odkładając stan sekcji, restauruj po IDENTYCZNOŚCI, nie po miejscu na liście.**
+  Sekcja o kolejności odwraca `DB.sets`, więc zapisane „ceny trzech pierwszych zestawów"
+  wróciły po indeksie do innych zestawów niż te, którym je zabrano — i wywróciła się
+  sekcja o food coście dodatków. Zapas trzyma parę `{obiekt, wartość}`.
+- **Liczba asercji serwerowych zależy od DNIA TYGODNIA.** Sekcja grafiku zapełnia zmianę
+  pętlą `for i in range(sloty - 1)`, a zmiana weekendowa ma jedno miejsce zamiast dwóch —
+  więc suita daje 542 w tygodniu i 541, gdy „jutro" wypada w sobotę. Spadek o jedną asercję
+  nie jest regresją; zanim zaczniesz szukać zgubionego `check`, sprawdź pętle.
+- **Asercja, która na starym kodzie sypie WYJĄTKIEM, nie jest asercją.** Nowe asercje
+  o food coście brały `fc['a']['fc'] - oczekiwane`; na kodzie sprzed zmiany pole nie
+  istniało, więc Python wywracał się na `None - float` i zabierał ze sobą cały przebieg
+  razem z liczeniem asercji. Sprawdzenie „czy w ogóle jest liczba" robi się JAWNIE
+  (`None not in (...)`), żeby brak pola był czytelnym NIEPOWODZENIEM, nie awarią.
+- **„Food cost" na karcie „Z załadunku zeszło" to KWOTA kosztu ZAŁADUNKU** — decyzja
+  właściciela, powtórzona dwa razy, bo dwa razy zrobiłem co innego. Nie jest to food cost
+  sprzedanego towaru (pierwsza wersja, po kwotach z rabatami) ani procent (druga) — tylko
+  złotówki: ile z postawionego towaru kosztował surowiec, netto. Kolumna stoi przy kwocie
+  załadunku, nie reaguje na sprzedaż, a stopka jest zwykłą SUMĄ kolumny — to główna
+  przewaga kwoty nad procentem i osobna asercja tego pilnuje.
+  Nauka ogólniejsza: **„food cost" nie znaczy automatycznie „procent"**. Przy prośbie
+  o liczbę w zestawieniu kwot domyślną jednostką są pieniądze — zanim wstawisz procent
+  w rząd złotówek, zapytaj.
+- **Dwie tabele czytane jedna pod drugą muszą mieć WSPÓLNĄ siatkę kolumn.** Karta
+  „Z załadunku zeszło" ma tabelę zestawów i tabelę automatów; każda liczyła szerokość
+  z własnej treści, a nazwy automatów są dłuższe, więc „Sprzedano" w jednej stało
+  kilkadziesiąt pikseli obok „Sprzedano" w drugiej. Lekarstwo to `table-layout:fixed`
+  plus ten sam `colgroup` w obu (ten sam wzorzec, co `.tabpoz` na Zakupach), a dowodem
+  jest POMIAR osi nagłówków w teście, nie zrzut ekranu.
+- **Nagłówek dłuższy od swojej kolumny nie ma jak się złamać.** „Załadowano" potrzebuje
+  65 px przy 10 px pisma, a kolumna na telefonie ma około 53 px — jedno słowo wchodziło
+  na sąsiedni nagłówek, bo `white-space:normal` nie łamie w środku wyrazu. Rozwiązanie:
+  dwa warianty w znaczniku (`.pelna` i `.krotka`), a o tym, który jest widoczny, decyduje
+  CSS. Tą samą drogą idzie „zł" przy kwotach (`.jm`): na telefonie powtórzone w każdej
+  komórce zabierało tyle miejsca, że „Zeszło" i „Food cost" wypadały poza ekran.
 
 ## Logika obliczeń — nie zmieniaj bez wyraźnego polecenia
 
