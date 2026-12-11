@@ -1645,11 +1645,20 @@ try:
           const t = document.querySelector('table[data-tbl="zalAut"]');
           // Kolumna sprzedaży: tu na pewno są liczby, bo wpisy wysłaliśmy wyżej.
           // Załadunek na tym serwerze bywa pusty — plan tygodnia to osobne dane.
+          // Przy złotówkach kolumny są: nazwa, załadunek, FOOD COST, sprzedaż, zeszło —
+          // kwota sprzedaży stoi na czwartym miejscu, nie na trzecim.
           const l = [...t.tBodies[0].rows, ...t.tFoot.rows]
-                      .map(r => r.cells[2].textContent.trim())
+                      .map(r => r.cells[3].textContent.trim())
                       .filter(v => v !== '—');
+          // Food cost ma własną kolumnę i jest KWOTĄ, nie procentem — gdyby kolumny
+          // się przesunęły albo kwota wróciła do procentu, złapie to ta asercja.
+          const fc = [...t.tBodies[0].rows, ...t.tFoot.rows]
+                       .map(r => r.cells[2].textContent.trim());
           const ok = SPRZ_ZAL.miara === 'zl' && l.length > 0
-                     && l.every(v => v.indexOf('zł') >= 0);
+                     && l.every(v => v.indexOf('zł') >= 0)
+                     && t.tHead.rows[0].cells.length === 5
+                     && fc.every(v => v === '—' || (v.indexOf('zł') >= 0
+                                                    && v.indexOf('%') < 0));
           const miara = SPRZ_ZAL.miara;
           document.querySelector('[data-zalmiara] button[data-v="szt"]').click();
           await new Promise(r => setTimeout(r, 700));
