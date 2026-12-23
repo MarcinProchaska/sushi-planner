@@ -1,3 +1,4 @@
+import datetime
 import io
 import json
 import os
@@ -5270,6 +5271,98 @@ with sync_playwright() as p:
           len(zle) == 1 and zle[0]['wiersz'] == 12
           and 'nie rozczytano' in zle[0]['powod'], zle)
     check('i nic poza tym nie wyszło', len(ok) == 8, len(ok))
+
+    sekcja('SPRZEDAŻ Z TGG: ROZCZYTANIE W n8n')
+    # Paczki z Too Good To Go czyta drugi workflow — `n8n-tgg-arkusz.json`. Reguła, która
+    # z wiersza arkusza robi sprzedaż, znowu jest JavaScriptem poza aplikacją i poza
+    # serwerem, więc idzie tą samą drogą co pozostałe: wyciągamy `jsCode` z pliku
+    # i puszczamy go na fikstrurach w przeglądarce.
+    wfT = json.load(open(os.path.join(KAT, 'n8n-tgg-arkusz.json'), encoding='utf-8'))
+    wezlyT = {w['name']: w for w in wfT['nodes']}
+    check('workflow TGG ma węzeł rozczytujący', 'Przelicz na paczki' in wezlyT, list(wezlyT))
+    kodT = wezlyT['Przelicz na paczki']['parameters']['jsCode']
+    cfgT = json.loads(wezlyT['Konfiguracja']['parameters']['jsonOutput'])
+    # Raport kasowy powstaje po zamknięciu lokalu, więc przebieg o 1:00 bierze dzień
+    # poprzedni; drugi dzień to zapas na raport, który spóźnił się o dobę.
+    check('konfiguracja czyta dwa dni wstecz', cfgT['dniWstecz'] == 2, cfgT)
+
+    wierszeT = [
+      # Jedno zamówienie, cztery paczki, TA SAMA SEKUNDA i te same kwoty — to jest powód,
+      # dla którego kluczem jest numer transakcji, a nie data z nazwą.
+      {'Data i godzina': '2026-12-22 19:39:10', 'Nazwa zestawu': 'Toka Sake',
+       'Kwota brutto (zł)': '32,74', 'Unikalny numer transakcji': 'TGTG-0016843-01',
+       'row_number': 2},
+      {'Data i godzina': '2026-12-22 19:39:10', 'Nazwa zestawu': 'Kona Sake',
+       'Kwota brutto (zł)': '14,90', 'Unikalny numer transakcji': 'TGTG-0016843-02',
+       'row_number': 3},
+      {'Data i godzina': '2026-12-22 19:39:10', 'Nazwa zestawu': 'Kona Sake',
+       'Kwota brutto (zł)': '14,90', 'Unikalny numer transakcji': 'TGTG-0016843-03',
+       'row_number': 4},
+      # kwota z kropką — arkusz pisze oprogramowanie, nad którym nie mamy kontroli
+      {'Data i godzina': '2026-12-22 20:02:44', 'Nazwa zestawu': 'Naka Vege',
+       'Kwota brutto (zł)': '21.95', 'Unikalny numer transakcji': 'TGTG-0016844-01',
+       'row_number': 5},
+      # paczka gratisowa — wychodzi z zerem, bo regułę „pomijamy" ma aplikacja, nie n8n
+      {'Data i godzina': '2026-12-22 20:02:44', 'Nazwa zestawu': 'Naka Vege',
+       'Kwota brutto (zł)': '0,00', 'Unikalny numer transakcji': 'TGTG-0016844-02',
+       'row_number': 6},
+      # rolka à la carte — nazwa idzie taka, jaka jest; zestawu z niej nie zmyślamy
+      {'Data i godzina': '2026-12-22 19:41:55', 'Nazwa zestawu': 'Hosomaki Ogórek',
+       'Kwota brutto (zł)': '8,90', 'Unikalny numer transakcji': 'TGTG-0017406-03',
+       'row_number': 7},
+      # lato — przeliczenie czasu ma samo trafić w inną różnicę niż zimą
+      {'Data i godzina': '2026-07-01 19:00:00', 'Nazwa zestawu': 'Matsuri',
+       'Kwota brutto (zł)': '45,25', 'Unikalny numer transakcji': 'TGTG-0016900-01',
+       'row_number': 8},
+      # poza oknem — ma zniknąć po cichu, bez wiersza „nierozczytane"
+      {'Data i godzina': '2020-01-01 18:51:50', 'Nazwa zestawu': 'Toka Yaki',
+       'Kwota brutto (zł)': '36,40', 'Unikalny numer transakcji': 'TGTG-0016833-01',
+       'row_number': 9},
+      # wiersz bez numeru nie ma jak dostać klucza — NIE przepada po cichu
+      {'Data i godzina': '2026-12-22 21:00:00', 'Nazwa zestawu': 'Toka Sake',
+       'Kwota brutto (zł)': '31,95', 'Unikalny numer transakcji': '', 'row_number': 10},
+    ]
+    tggN = pg.evaluate("""([kod, dane]) => {
+      const f = new Function('$', '$input', kod);
+      const wy = f(() => ({first: () => ({json: {od: '2026-06-01'}})}),
+                   {all: () => dane.map(d => ({json: d}))});
+      return wy.map(x => x.json); }""", [kodT, wierszeT])
+    okT = [x for x in tggN if x.get('ok')]
+    zleT = [x for x in tggN if not x.get('ok')]
+
+    check('kluczem jest numer transakcji z arkusza',
+          okT[0]['msgId'] == 'tgg:TGTG-0016843-01', okT[0])
+    # Cztery paczki z jednej sekundy to w tym arkuszu norma. Klucz złożony z daty
+    # i nazwy skleiłby dwie identyczne w jedną i jedna sprzedaż by przepadła.
+    check('dwie identyczne paczki z tej samej sekundy mają różne klucze',
+          okT[1]['msgId'] != okT[2]['msgId']
+          and okT[1]['czas'] == okT[2]['czas']
+          and okT[1]['kwota'] == okT[2]['kwota'], [okT[1], okT[2]])
+    check('kwota rozczytuje się i z przecinkiem, i z kropką',
+          okT[0]['kwota'] == 32.74 and okT[3]['kwota'] == 21.95, [okT[0], okT[3]])
+    # Regułę „paczki za 0 zł pomijamy" ma aplikacja, która jest testowana. Gdyby siedziała
+    # TUTAJ, mielibyśmy dwie prawdy o tym, co jest sprzedażą — i żadnego testu na tę drugą.
+    check('paczka za 0 zł wychodzi z zerem, a nie znika w n8n',
+          okT[4]['kwota'] == 0, okT[4])
+    check('każda pozycja niesie kanał „tgg"',
+          all(x['kanal'] == 'tgg' for x in okT), [x.get('kanal') for x in okT])
+    # Nazwa jest przy TGG jedynym świadkiem tego, co wyszło — przepisujemy ją bez zmian,
+    # a zestaw rozstrzyga aplikacja (po nazwie albo przez alias wskazany ręcznie).
+    check('nazwa zestawu wchodzi taka, jaka stoi w arkuszu',
+          okT[0]['nazwa'] == 'Toka Sake' and okT[5]['nazwa'] == 'Hosomaki Ogórek', okT[5])
+    # Zimą Warszawa jest o godzinę przed UTC, latem o dwie — kod ma to wyliczyć sam,
+    # bez bibliotek. Asercja patrzy na godzinę UTC, bo tam widać samo przesunięcie:
+    # wpisana liczba sekund nie powiedziałaby, czy zgadza się co do strefy.
+    utcT = lambda e: datetime.datetime.fromtimestamp(e, datetime.timezone.utc) \
+                             .strftime('%Y-%m-%d %H:%M:%S')
+    check('godzina z arkusza wraca jako warszawska — zimą o jedną wstecz',
+          utcT(okT[0]['czas']) == '2026-12-22 18:39:10', utcT(okT[0]['czas']))
+    check('a latem o dwie', utcT(okT[6]['czas']) == '2026-07-01 17:00:00',
+          utcT(okT[6]['czas']))
+    check('wiersz spoza okna znika po cichu, bez zgłoszenia',
+          len(okT) == 7 and not any('0016833' in str(x) for x in zleT), zleT)
+    check('ale wiersz bez numeru transakcji idzie na widok',
+          len(zleT) == 1 and 'numer' in zleT[0]['powod'], zleT)
 
     sekcja('Z ZAŁADUNKU ZESZŁO: PROCENT PLANU')
     # Karta odpowiada na jedno pytanie: ile towaru postawiliśmy i jaka jego część
