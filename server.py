@@ -2916,8 +2916,14 @@ def przyjmij_sprzedaz(data, pozycje):
     przypisanego zestawu. Takie wpisy zostają z powodem w polu `nieznane` — sprzedaż
     naprawdę się wydarzyła i pieniądze naprawdę wpłynęły, więc wyrzucenie jej dlatego,
     że my czegoś nie wiemy, byłoby zamiataniem problemu pod dywan. Widać je na ekranie.
+
+    Pozycja z Too Good To Go ma `kanal='tgg'` i wygląda inaczej: ma czas, kwotę i nazwę
+    zestawu, a nie ma numeru seryjnego ani szafki — bo paczki nie wydaje automat. Brak
+    automatu NIE jest przy niej usterką i nie wolno jej z tego powodu oznaczać jako
+    nierozpoznanej: trafiłaby do koszyka na błędy importu co do jednej sztuki.
     """
-    wynik = {'przyjete': 0, 'powtorzone': 0, 'nieznane': 0, 'odrzucone': []}
+    wynik = {'przyjete': 0, 'powtorzone': 0, 'nieznane': 0, 'pominiete': 0,
+             'odrzucone': []}
     if not isinstance(pozycje, list):
         return None, 'Oczekiwano listy sprzedaży.'
     if len(pozycje) > 5000:
@@ -2938,6 +2944,12 @@ def przyjmij_sprzedaz(data, pozycje):
             czas = int(p.get('czas'))
         except (TypeError, ValueError):
             wynik['odrzucone'].append(mid + ': brak czasu')
+            continue
+        kanal = str(p.get('kanal') or '').strip().lower()
+        if kanal and kanal not in KANALY_SPRZEDAZY:
+            # Literówka w n8n nie ma prawa założyć czwartego kanału po cichu — wtedy
+            # sprzedaż wpadałaby do zestawień jako osobne źródło, którego nikt nie zna.
+            wynik['odrzucone'].append(mid + ': nieznany kanał ' + kanal)
             continue
         ym = time.strftime('%Y-%m', time.localtime(czas))
         wg_miesiaca.setdefault(ym, []).append((mid, czas, p))
@@ -2968,33 +2980,55 @@ def przyjmij_sprzedaz(data, pozycje):
             except (TypeError, ValueError):
                 kwota = None
 
+            kanal = str(p.get('kanal') or '').strip().lower()
+            # Paczka z TGG za 0 zł to pozycja gratisowa w zamówieniu — zestaw wyszedł,
+            # ale pieniądze nie, a jego cena jest zmienna, więc nie ma czego podstawić.
+            # Właściciel zdecydował: takie wiersze pomijamy, zamiast wpuszczać zera,
+            # które zaniżałyby średnią kwotę paczki i podbijały licznik sztuk.
+            if kanal == 'tgg' and not kwota:
+                wynik['pominiete'] += 1
+                continue
+
             wpis = {'czas': czas, 'serial': serial, 'szafka': szafka, 'kwota': kwota}
+            if kanal:
+                wpis['kanal'] = kanal
+                # Paczka nie ma szafki ani numeru seryjnego — puste pola tylko
+                # udawałyby, że czegoś nie wiemy o automacie, którego tu nie ma.
+                wpis.pop('serial', None)
+                wpis.pop('szafka', None)
             if len(szafki) > 1:
                 wpis['szafki'] = szafki
             nazwa = ' '.join(str(p.get('nazwa') or '').split())
             if nazwa:
                 wpis['nazwa'] = nazwa
-            maszyna = _maszyna_po_numerze(data, serial)
-            if maszyna:
-                wpis['maszyna'] = maszyna.get('id')
-            else:
-                wpis['nieznane'] = 'nieznany numer seryjny'
+            if kanal != 'tgg':
+                maszyna = _maszyna_po_numerze(data, serial)
+                if maszyna:
+                    wpis['maszyna'] = maszyna.get('id')
+                else:
+                    wpis['nieznane'] = 'nieznany numer seryjny'
 
             # Zestaw: najpierw po nazwie z archiwum, bo ta pochodzi z chwili sprzedaży;
             # dopiero gdy jej nie ma — z układu szafek OBOWIĄZUJĄCEGO TERAZ. Tak czy tak
             # zapisujemy go na stałe.
-            zid = (_zestaw_po_nazwie(data, nazwa)
-                   or ((data.get('vending') or {}).get('layout') or {}).get(str(szafka)))
+            zid = _zestaw_po_nazwie(data, nazwa)
+            if not zid and kanal != 'tgg':
+                zid = ((data.get('vending') or {}).get('layout') or {}).get(str(szafka))
             if zid:
                 wpis['zestaw'] = zid
             elif 'nieznane' not in wpis:
-                wpis['nieznane'] = 'szafka bez przypisanego zestawu'
+                # Przy TGG jedynym świadkiem jest nazwa z arkusza: nie ma szafki,
+                # z której dałoby się zestaw dojść, więc powód nazywa rzecz po imieniu.
+                wpis['nieznane'] = ('nazwa spoza katalogu zestawów' if kanal == 'tgg'
+                                    else 'szafka bez przypisanego zestawu')
 
             # Sprzedaż bez kwoty to sprzedaż z aplikacji: zestaw wyjechał, a zapłata
             # poszła inną drogą, więc automat raportuje zero. Pieniądze są prawdziwe,
             # tylko automat ich nie widział — bierzemy cenę z cennika i ZNACZYMY to,
             # bo liczba, której nie podał automat, nie może udawać jego odczytu.
-            if (kwota is None or kwota == 0) and zid:
+            # Kanałem TGG kwota jest zawsze z arkusza: w Too Good To Go nie ma cennika,
+            # bo ten sam zestaw idzie raz za dziesięć złotych, raz za trzydzieści.
+            if (kwota is None or kwota == 0) and zid and kanal != 'tgg':
                 z_cennika = cennik_zestawu(data, zid)
                 if z_cennika:
                     wpis['kwota'] = z_cennika
@@ -3009,6 +3043,10 @@ def przyjmij_sprzedaz(data, pozycje):
             write_json_atomic(SPRZEDAZ_F(ym), plik)
     return wynik, None
 
+
+# Kanały sprzedaży inne niż automat. Pusty kanał znaczy „automat" i tak wygląda cała
+# historia sprzed 1.125 — nowe pole pojawia się tylko tam, gdzie coś znaczy.
+KANALY_SPRZEDAZY = ('tgg',)
 
 ZDARZENIA = ('wyjazd', 'automat')
 MAX_ZDARZEN = 20000          # ~7 wpisow dziennie przez osiem lat; hamulec na zapetlenie
