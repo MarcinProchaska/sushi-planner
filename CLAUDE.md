@@ -45,8 +45,8 @@ Nigdy nie zapisuj pliku „w ciemno". Jeśli wzorzec nie pasuje dokładnie raz �
 
 | Skrypt | Co sprawdza | Czas |
 |---|---|---|
-| `test-offline.py` | 1711 asercji, Playwright, tryb offline | ~80 s |
-| `test-serwer.py` | 548–549 asercji, end-to-end trybu serwerowego, wszystkie trasy API | ~70 s |
+| `test-offline.py` | 1731 asercji, Playwright, tryb offline | ~85 s |
+| `test-serwer.py` | 551–552 asercje, end-to-end trybu serwerowego, wszystkie trasy API | ~70 s |
 | `test-aktualizacji.sh` | pełny cykl samoaktualizacji na prawdziwym repo git | dłużej |
 
 Do iterowania nad jedną rzeczą: `test-offline.py --do NAZWA_SEKCJI` (≈6 s).
@@ -354,6 +354,47 @@ Do iterowania nad jedną rzeczą: `test-offline.py --do NAZWA_SEKCJI` (≈6 s).
   **Po każdej zmianie w n8n wyeksportuj plik na nowo**, inaczej test pilnuje wczorajszej
   reguły. Sekcja testu wyciąga z pliku `jsCode` i puszcza go w przeglądarce Playwrighta
   — ten sam silnik, co w n8n.
+- **Prowizja TGTG liczy się od CENY ZESTAWU, nie od kwoty zapłaconej przez klienta.**
+  `max(minimum; procent × (kwota − opakowanie))`; opłata za opakowanie wpływa do nas
+  w całości. Minimum (2,75 zł przy 27,5%) to reguła TGTG, nie zaokrąglenie — przy paczce
+  za 8,72 zł procent dałby 2,12 zł. Reguła odczytana z dwóch faktur trafia w każdą pozycję
+  co do grosza; stawki stoją przy ZESTAWIE, bo opakowanie różni się między nimi (1–4 zł).
+  Brak stawki daje `null`, nie zero: zero znaczyłoby „TGTG nic nie pobrał".
+- **Kafelek „Sprzedaż" na Pulpicie to SAM utarg automatów** (decyzja właściciela,
+  12.2026) — `sumySprzedazyPulpit(true)`. Ekran dnia i Analizy liczą oba kanały. Kafelek
+  był tak podpisany od zawsze, a od 1.125 liczył też paczki; rozjazd podpisu z liczbą
+  trwał dwa wydania i nikt by go nie zauważył, bo obie liczby wyglądają poprawnie.
+  Asercja serwerowa porównująca kafelek z rachunkiem musi wołać tę funkcję z tym samym
+  argumentem, co kafelek — inaczej pilnuje czegoś innego, niż stoi na ekranie.
+- **Korektę liczymy przy wyświetlaniu, a nie zapisujemy do pliku sprzedaży.** Surowa kwota
+  z raportu jest świadkiem i zgadza się z rozliczeniem TGTG; nadpisana nie dałaby się już
+  z niczym porównać, a poprawiona stawka nie przeliczyłaby historii. Ta sama zasada, co
+  „raz zapisana kwota z automatu jest ODCZYTEM". Jedno miejsce pokazuje kwotę surową —
+  karta „Prowizja Too Good To Go"; wszędzie indziej idzie `kwotaSprz()`.
+- **Dokładając pole, w którym siedzą pieniądze, dopisz je do `POLA_CEN` w `server.py`.**
+  Stawki TGG pojechałyby inaczej na telefon kucharza razem z całą bazą — tak samo jak
+  kiedyś zrobiłyby to ceny zestawów. Asercja serwerowa szuka ich dziś w surowym JSON-ie.
+- **`round()` na napisie wywraca przebieg.** Asercja o kwocie po prowizji brała
+  `round(prow['kwMin'], 2)`, a na kodzie sprzed zmiany fikstura zwraca tam „brak funkcji" —
+  `TypeError` ubił cały przebieg po czterech niepowodzeniach i wyglądało to na asercje,
+  które „nie pilnują". Po zabezpieczeniu: 14 z 15. Trzeci raz ta sama rodzina błędów,
+  więc reguła brzmi: **wszystko, co fikstura może zwrócić jako „nie ma tego", musi przejść
+  przez porównanie odporne na typ**.
+- **Wyjątek dopisany w jednym miejscu nie obowiązuje w drugim.** „Przy TGG nie szukamy
+  automatu" weszło do `przyjmij_sprzedaz()`, ale nie do `dopasuj_sprzedaz()` — a tam warunek
+  brzmiał `if not (maszyna and zid)`. Skutek wyszedł dopiero na produkcji: alias „Toka → Toku"
+  zapisał się w bazie, „Dopasuj ponownie" odpowiedziało „przypisano 0" i **702 paczki zostały
+  w „Nierozpoznanych", choć aplikacja wiedziała o nich wszystko**. Nic nie krzyknęło, bo
+  „zostało" jest normalnym stanem tej trasy. Dopisując wyjątek dla nowego kanału albo źródła,
+  `grep` po KAŻDYM miejscu, które pyta o automat, szafkę czy numer seryjny — nie tylko
+  po tym, które właśnie piszesz.
+- **Węzeł HTTP w n8n wykonuje się RAZ NA POZYCJĘ, choć `jsonBody` składa całą paczkę.**
+  Wysyłka paczek TGG bez `executeOnce` posłała komplet pierwszym żądaniem (47 przyjętych),
+  a potem 58 razy tę samą paczkę — każda odpowiedź `powtorzone: 47`. Klucz wszystko odbił,
+  więc **nic się nie zepsuło i nic nie krzyknęło**; przy imporcie historycznym byłyby to
+  dwa tysiące żądań po 500 pozycji. Wzorzec jest w workflow automatów od dawna, tylko nowy
+  workflow go nie dostał. Asercja pilnuje go teraz w OBU plikach naraz. Ogólniej: **kopiując
+  wzorzec, kopiuj też ustawienia węzła, nie same parametry** — ustawień nie widać w kodzie.
 - **Klucz przeciw duplikatom składa się tylko wtedy, gdy nie ma gotowego.** Przy automatach
   składamy go z serialu, sekundy i szafki, bo nic innego nie ma; przy TGG arkusz podaje
   `TGTG-0016843-01`, unikalny co do wiersza na 1985 wierszach. Ten sam wzorzec co przy
