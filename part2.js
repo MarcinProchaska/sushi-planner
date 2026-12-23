@@ -2598,15 +2598,19 @@ function dniSprzedazyPulpitu(){
     if(!w || !w.czas) return;
     const iso = isoSprzedazy(w.czas);
     if(iso > koniec || iso < start) return;
-    const d = wg[iso] || (wg[iso] = {maszyny: {}, suma: 0, nier: 0});
+    const d = wg[iso] || (wg[iso] = {maszyny: {}, suma: 0, nier: 0, tgg: 0});
     const kwota = w.kwota || 0;
     d.suma += kwota;
-    if(w.maszyna) d.maszyny[w.maszyna] = (d.maszyny[w.maszyna] || 0) + kwota;
+    /* Sprzedaż z Too Good To Go nie ma automatu i NIE jest przez to nierozpoznana —
+       ona po prostu wyszła inną drogą. Wrzucona do kolumny „Nieroz." wyglądałaby
+       na usterkę importu, a to jest normalny, planowany kanał. */
+    if(zrodloWpisu(w) === 'tgg') d.tgg += kwota;
+    else if(w.maszyna) d.maszyny[w.maszyna] = (d.maszyny[w.maszyna] || 0) + kwota;
     else d.nier += kwota;
   });
   const dni = [];
   for(let iso = koniec; iso >= start; iso = przesunISO(iso, -1)){
-    dni.push(Object.assign({iso}, wg[iso] || {maszyny: {}, suma: 0, nier: 0}));
+    dni.push(Object.assign({iso}, wg[iso] || {maszyny: {}, suma: 0, nier: 0, tgg: 0}));
   }
   return dni;                            // od najnowszego, bo o ten się pyta najczęściej
 }
@@ -3563,7 +3567,7 @@ function oknoUstawienListy(idL){
     na jedno pytanie: ile dziś zeszło i z którego automatu. */
 function vSprzedazDnia(){
   const ramka = tresc => `<div class="topbar"><h1>Sprzedaż</h1>
-    <span class="sub">utarg automatów</span></div>
+    <span class="sub">utarg dnia — automaty i TGG</span></div>
   ${dayBar()}
   <div id="ekrSprzedaz">${tresc}</div>`;
   if(!maSprzedaz()) return ramka(`<div class="card"><div class="empty">
@@ -3609,9 +3613,12 @@ function kartaDniPoAutomatach(){
   const okres = okresOkna(dni[dni.length - 1].iso, dni[0].iso);
   const maszyny = active(DB.machines);
   const jestNier = dni.some(d=>d.nier > 0);
+  // Kolumna TGG pojawia się dopiero wtedy, gdy jest w niej cokolwiek — do czasu
+  // pierwszej sprzedaży pusta kolumna tylko zwężałaby resztę tabeli.
+  const jestTgg = dni.some(d=>d.tgg > 0);
   const kwota = v => v ? zl(v) : '<span class="mut">—</span>';
   return `<div class="card" style="margin-top:12px">
-    <h2 style="margin:0 0 4px">Sprzedaż dnia po automatach</h2>
+    <h2 style="margin:0 0 4px">Sprzedaż dnia</h2>
     <div class="hint" style="margin-bottom:10px">Trzydzieści dni zamkniętych,
       od najnowszego: ${esc(okres)}. Dnia bieżącego tu nie ma — jest niepełny
       i psułby porównanie. Dni bez sprzedaży zostają w tabeli — pusty wiersz mówi,
@@ -3619,16 +3626,20 @@ function kartaDniPoAutomatach(){
     <div class="tw przyklej wysoka"><table data-tbl="pulDni" data-no-sort-now>
       <thead><tr><th>Dzień</th>
       ${maszyny.map(m=>`<th class="r" title="${esc(m.name)}">${esc(m.code || m.name)}</th>`).join('')}
+      ${jestTgg ? '<th class="r" title="Too Good To Go">TGG</th>' : ''}
       ${jestNier ? '<th class="r">Nieroz.</th>' : ''}
       <th class="r">Razem</th></tr></thead><tbody>
     ${dni.map(d=>`<tr${d.suma ? '' : ' class="pusty-dzien"'}>
       <td>${esc(dataKrotko(d.iso))} <span class="mut small">${esc(dzienNazwa(d.iso))}</span></td>
       ${maszyny.map(m=>`<td class="r num">${kwota(d.maszyny[m.id])}</td>`).join('')}
+      ${jestTgg ? `<td class="r num">${kwota(d.tgg)}</td>` : ''}
       ${jestNier ? `<td class="r num mut">${kwota(d.nier)}</td>` : ''}
       <td class="r num">${kwota(d.suma)}</td></tr>`).join('')}
     </tbody><tfoot><tr class="suma"><td>Razem 30 dni</td>
       ${maszyny.map(m=>`<td class="r num">${
         kwota(dni.reduce((a, d)=>a + (d.maszyny[m.id] || 0), 0))}</td>`).join('')}
+      ${jestTgg ? `<td class="r num">${
+        kwota(dni.reduce((a, d)=>a + d.tgg, 0))}</td>` : ''}
       ${jestNier ? `<td class="r num mut">${
         kwota(dni.reduce((a, d)=>a + d.nier, 0))}</td>` : ''}
       <td class="r num">${kwota(dni.reduce((a, d)=>a + d.suma, 0))}</td>
@@ -5658,7 +5669,13 @@ function zaladunekVsSprzedaz(okno){
     if(!w || !w.czas) return;
     const iso = isoSprzedazy(w.czas);
     if(iso < od || iso > koniec) return;
-    if(w.maszyna){ const am = we(automaty, w.maszyna);
+    /* Paczka TGG to zestaw WYJĘTY z szafki — zszedł z załadunku tak samo, jak gdyby
+       kupił go klient automatu, tylko taniej. Pominięty tutaj zaniżałby „Zeszło"
+       o cały kanał i wyglądałoby to na towar, który został na półce. */
+    const zr = zrodloWpisu(w);
+    if(zr === 'tgg'){ const tg = we(automaty, 'tgg');
+                      tg.sprzSzt++; tg.sprzZl += w.kwota || 0; }
+    else if(w.maszyna){ const am = we(automaty, w.maszyna);
                    am.sprzSzt++; am.sprzZl += w.kwota || 0; }
     if(w.zestaw){ const zz = we(zestawy, w.zestaw);
                   zz.sprzSzt++; zz.sprzZl += w.kwota || 0; }
@@ -5668,6 +5685,17 @@ function zaladunekVsSprzedaz(okno){
 }
 
 /** Karta „Z załadunku zeszło": zestawy i automaty, procent obok liczb. */
+/* ---------- źródła sprzedaży ----------
+   Automat raportuje sprzedaż z szafki, Too Good To Go — paczkę wydaną z tego samego
+   towaru, który stał w szafce. To są dwa ŹRÓDŁA jednej sprzedaży, a nie dwa cenniki:
+   zestaw jest ten sam, koszt wytworzenia ten sam, inna jest tylko cena i droga,
+   którą pieniądze wpłynęły. Wpis bez pola `kanal` to sprzedaż z automatu — tak
+   wygląda cała historia sprzed tej zmiany i tak ma zostać. */
+const ZRODLA = [{k: 'aut', l: 'Automaty'}, {k: 'tgg', l: 'Too Good To Go'}];
+const zrodloWpisu = w => (w && w.kanal === 'tgg') ? 'tgg' : 'aut';
+const zrodloNazwa = k => (ZRODLA.find(z => z.k === k) || {l: 'Wszystko'}).l;
+let SPRZ_ZRODLO = 'all';                 // all | aut | tgg — pastylka nad ekranem
+
 function kartaZaladunekVsSprzedaz(){
   const d = zaladunekVsSprzedaz(SPRZ_ZAL.okno);
   const zl_ = SPRZ_ZAL.miara === 'zl';
@@ -5741,11 +5769,16 @@ function kartaZaladunekVsSprzedaz(){
     .map(({zid, x, s})=> wiersz(s ? s.name : '⚠ brak zestawu (' + zid + ')', '', x))
     .join('');
 
+  const pusty = {zalSzt: 0, zalZl: 0, sprzSzt: 0, sprzZl: 0, zalKoszt: 0, zalNetto: 0};
   const wierszeAut = active(DB.machines)
-    .map(m=>({m, x: d.automaty[m.id] || {zalSzt: 0, zalZl: 0, sprzSzt: 0, sprzZl: 0}}))
+    .map(m=>({m, x: d.automaty[m.id] || pusty}))
     .map(({m, x})=> wiersz(m.name,
           ' <span class="mut small">' + esc(m.code || '') + '</span>', x))
-    .join('');
+    .join('')
+    // TGG nie ma załadunku — ma tylko sprzedaż. Kreski w dwóch kolumnach mówią o tym
+    // wprost, a zero udawałoby, że coś tam postawiliśmy i nie zeszło.
+    + (d.automaty.tgg ? wiersz('Too Good To Go',
+        ' <span class="mut small">TGG</span>', d.automaty.tgg) : '');
 
   const pas = (klucz, opcje)=> `<div class="pill-group" data-${klucz}="1">${
     opcje.map(([v, n])=>`<button type="button" data-v="${v}" class="${
@@ -5968,10 +6001,14 @@ function dzienneSprzedazy(wpisy){
   const d = {};
   Object.keys(wpisy).forEach(k=>{
     const w = wpisy[k];
-    if(!w || w.nieznane || !w.maszyna || !w.czas) return;
+    if(!w || w.nieznane || !w.czas) return;
+    // Paczka z TGG nie ma automatu, ale ma swoją serię: „siódmy sushimat" rysuje się
+    // pod kluczem `tgg` tak samo jak każdy inny punkt sprzedaży.
+    const kto = zrodloWpisu(w) === 'tgg' ? 'tgg' : w.maszyna;
+    if(!kto) return;
     const iso = isoSprzedazy(w.czas);
     const dz = d[iso] || (d[iso] = {});
-    dz[w.maszyna] = (dz[w.maszyna] || 0) + (w.kwota || 0);
+    dz[kto] = (dz[kto] || 0) + (w.kwota || 0);
   });
   return d;
 }
@@ -6129,8 +6166,12 @@ function zbierzRaport(mid){
     if(!w || !w.czas || !w.zestaw) return;
     const iso = isoSprzedazy(w.czas);
     if(iso < start || iso > koniec) return;
-    if(!w.maszyna) bezAutomatu++;
-    if(mid && w.maszyna !== mid) return;
+    const zr = zrodloWpisu(w);
+    if(!w.maszyna && zr !== 'tgg') bezAutomatu++;
+    // „tgg" jest na tej liście równorzędną pozycją: pyta o ten sam przekrój
+    // („ile sztuk zestawu schodzi w jeden wtorek"), tylko inną drogą sprzedaży.
+    if(mid === 'tgg'){ if(zr !== 'tgg') return; }
+    else if(mid){ if(zr === 'tgg' || w.maszyna !== mid) return; }
     const d = dni[iso] || (dni[iso] = {});
     d[w.zestaw] = (d[w.zestaw] || 0) + 1;
     zestawy[w.zestaw] = true;
@@ -6260,7 +6301,9 @@ function paskRaportu(){
         >${esc(d)}</option>`).join('')
     : `<option value="">Wszystkie automaty razem</option>` + active(DB.machines).map(m=>
         `<option value="${esc(m.id)}" ${SPRZ_RAPORT.automat === m.id ? 'selected' : ''}
-        >${esc(m.code ? m.code + ' · ' + m.name : m.name)}</option>`).join('');
+        >${esc(m.code ? m.code + ' · ' + m.name : m.name)}</option>`).join('')
+    + `<option value="tgg"${SPRZ_RAPORT.automat === 'tgg' ? ' selected' : ''}
+        >TGG · Too Good To Go</option>`;
   return `<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
       <div class="pill-group" data-wg>
         <button type="button" data-w="aut" class="${wgDni() ? '' : 'on'}">wg automatów</button>
@@ -6385,8 +6428,18 @@ function rysujWykresySprzedazy(){
     const el = document.getElementById(id);
     if(!el) return;
     const w = zrodlo[ktory]();
-    const serie = active(DB.machines).map((m,i)=>({
+    const maszyny = active(DB.machines);
+    const serie = maszyny.map((m,i)=>({
         kod: m.code || m.name, kolor: kolorAutomatu(m, i), wartosci: w.dla(m.id)}))
+      // Siódmy punkt sprzedaży dostaje siódmy kolor z tej samej palety — nie trzeba
+      // dla niego osobnej reguły, bo jest tym samym, czym automaty: miejscem,
+      // w którym towar znalazł kupca.
+      .concat([{kod: 'TGG', tgg: true, kolor: kolorAutomatu({}, maszyny.length),
+                wartosci: w.dla('tgg')}])
+      // Pastylka źródła rządzi także wykresem: przy „Automaty" nie ma na nim linii TGG,
+      // przy „Too Good To Go" zostaje ona jedna. Linia „Razem" zostaje zawsze, bo jest
+      // osią odniesienia — ile utargował CAŁY lokal.
+      .filter(s=>SPRZ_ZRODLO === 'all' || (SPRZ_ZRODLO === 'tgg') === !!s.tgg)
       .filter(s=>s.wartosci.some(v=>v != null));
     el.innerHTML = serie.length ? wykresPasy(el, w.opisy, w.razem, serie)
       : '<div class="wykbrak">W tym zakresie nie ma jeszcze pełnego okna.</div>';
@@ -7514,6 +7567,8 @@ function vSprzedaz(){
       SPRZ_ZAKRES[b.closest('[data-zakres]').dataset.zakres] = +b.dataset.z;
       render();
     }));
+    document.querySelectorAll('[data-zrodlo] button').forEach(b=>b.addEventListener(
+      'click', ()=>{ SPRZ_ZRODLO = b.dataset.z; render(); }));
     document.querySelectorAll('[data-zalokno] button').forEach(b=>b.addEventListener(
       'click', ()=>{ SPRZ_ZAL.okno = +b.dataset.v; render(); }));
     document.querySelectorAll('[data-zalmiara] button').forEach(b=>b.addEventListener(
@@ -7562,7 +7617,8 @@ function vSprzedaz(){
      kafelki pokazywały sumę dwóch miesięcy pod nazwą jednego, a kolumna „zeszło %"
      dzieliła dwumiesięczną sprzedaż przez jednomiesięczny załadunek. */
   const wpisy = Object.keys(SPRZ).map(k=>SPRZ[k])
-    .filter(w=>w && w.czas && isoSprzedazy(w.czas).slice(0, 7) === SPRZ_MIES);
+    .filter(w=>w && w.czas && isoSprzedazy(w.czas).slice(0, 7) === SPRZ_MIES)
+    .filter(w=>SPRZ_ZRODLO === 'all' || zrodloWpisu(w) === SPRZ_ZRODLO);
   const znane = wpisy.filter(w=>!w.nieznane);
   const nieznane = wpisy.filter(w=>w.nieznane);
   // Do okien kroczących w tabeli potrzebny jest też poprzedni miesiąc.
@@ -7579,7 +7635,14 @@ function vSprzedaz(){
      to dotyczy, bo inaczej zgodność cennika z utargiem wyglądałaby na dowód. */
   const zCennika = znane.filter(w=>w.zCennika).length;
   const sumaEldrut = znane.reduce((a,w)=>a + (w.kwota || 0), 0);
-  const sumaCennik = znane.reduce((a,w)=>a + (cena(w.zestaw) || 0), 0);
+  /* „Wg cennika" i „Różnica" liczą WYŁĄCZNIE sprzedaż z automatów. W Too Good To Go nie
+     ma cennika — ten sam zestaw idzie w paczce raz za dziesięć złotych, raz za trzydzieści
+     — więc doliczenie go po cenie vendingowej zrobiłoby z całego kanału jeden wielki
+     „rabat", którego nikt nikomu nie udzielił. */
+  const zAutomatow = znane.filter(w=>zrodloWpisu(w) !== 'tgg');
+  const sumaCennik = zAutomatow.reduce((a,w)=>a + (cena(w.zestaw) || 0), 0);
+  const utargAut = zAutomatow.reduce((a,w)=>a + (w.kwota || 0), 0);
+  const tggWkafelku = znane.length - zAutomatow.length;
 
   /* NIE `grupuj` — tak nazywa się globalny formater liczb i lokalna nazwa go tu
      przykrywała. Każde `grupuj(123)` dopisane w tej funkcji wołało tę strzałkę
@@ -7640,6 +7703,34 @@ function vSprzedaz(){
   wpisy.forEach(w=>{ if(w.czas) godziny[new Date(w.czas * 1000).getHours()]++; });
   const szczyt = Math.max(1, ...godziny);
 
+  /* Wiersz Too Good To Go stoi w tabeli automatów, bo odpowiada na to samo pytanie:
+     którą drogą wyszedł towar i ile za niego wpłynęło. Kolumny „Załadowano" i „Zeszło"
+     zostają puste — paczka TGG nie ma swojej szafki, więc liczba w tym miejscu
+     byłaby wzięta znikąd. */
+  /* Kolumna „Wg cennika" zostaje przy TGG PUSTA, i to jest cała prawda o tym kanale:
+     ten sam zestaw idzie w paczce raz za dziesięć złotych, raz za trzydzieści, bo cena
+     zależy od tego, co zostało na wieczór. Nie ma się do czego porównać, więc liczba
+     w tym miejscu — czy z cennika vendingowego, czy z pola `tggCena` — udawałaby
+     punkt odniesienia, którego nie ma. */
+  const tggWpisy = wpisy.filter(w=>zrodloWpisu(w) === 'tgg');
+  const wierszTgg = tggWpisy.length ? `<tr><td>Too Good To Go
+      <span class="mut small">TGG</span></td>
+    <td class="r num">${tggWpisy.length}</td>
+    <td class="r num mut"><span class="mut">—</span></td>
+    <td class="r num"><span class="mut">—</span></td>
+    <td class="r num mut"><span class="mut">—</span></td>
+    <td class="r num">${zl(tggWpisy.reduce((a, w)=>a + (w.kwota || 0), 0))}</td></tr>` : '';
+
+  // Ta sama kolumna, co na ekranie dnia — obie tabele czytają tę samą sprzedaż
+  // i muszą ją pokazywać w tym samym rozbiciu.
+  const tggDni = {};
+  wpisy.forEach(w=>{ if(zrodloWpisu(w) !== 'tgg' || !w.czas) return;
+    const iso = isoSprzedazy(w.czas);
+    tggDni[iso] = (tggDni[iso] || 0) + (w.kwota || 0); });
+  // Kolumna pokazuje się dopiero wtedy, gdy jest w niej cokolwiek — do pierwszej
+  // paczki pusta kolumna tylko zwężałaby sześć sąsiednich.
+  const jestTggWmies = Object.keys(tggDni).length > 0;
+
   const wierszAut = active(DB.machines).map(m=>{
     const x = wgAutomatu[m.id] || {n:0, eldrut:0, cennik:0};
     const zal = zaladowane[m.id] || 0;
@@ -7649,7 +7740,7 @@ function vSprzedaz(){
       <td class="r num">${zal ? pct(x.n / zal, 0) : '<span class="mut">—</span>'}</td>
       <td class="r num">${x.cennik ? zl(x.cennik) : '<span class="mut">—</span>'}</td>
       <td class="r num">${x.eldrut ? zl(x.eldrut) : '<span class="mut">—</span>'}</td></tr>`;
-  }).join('');
+  }).join('') + wierszTgg;
 
   const wierszZest = wgZestawow(Object.keys(wgZestawu).map(zid=>{
     const s = CALC.set(zid), x = wgZestawu[zid];
@@ -7659,11 +7750,20 @@ function vSprzedaz(){
       <td class="r num">${zl(x.cennik)}</td>
       <td class="r num">${zl(x.eldrut)}</td></tr>`).join('');
 
-  const pasek = `<div class="row" style="margin-bottom:12px;gap:6px;align-items:center">
+  /* Pastylka źródła rządzi CAŁYM ekranem, tak samo jak pasek miesiąca — inaczej
+     kafelek liczyłby co innego niż tabela pod nim. „Wszystko" jest pierwsze i domyślne,
+     bo utarg lokalu to jedna liczba, a nie dwie. */
+  const pasekZrodla = `<div class="pill-group" data-zrodlo="1">
+    <button type="button" data-z="all" class="${SPRZ_ZRODLO === 'all' ? 'on' : ''}">wszystko</button>
+    ${ZRODLA.map(z=>`<button type="button" data-z="${z.k}" class="${
+      SPRZ_ZRODLO === z.k ? 'on' : ''}">${esc(z.l)}</button>`).join('')}</div>`;
+  const pasek = `<div class="row" style="margin-bottom:12px;gap:6px;align-items:center;
+      flex-wrap:wrap">
     <button class="btn sm" id="sprzPrev" title="Poprzedni miesiąc">‹</button>
     <b style="font-size:15px">${esc(miesLabel(SPRZ_MIES))}</b>
     <button class="btn sm" id="sprzNext" title="Następny miesiąc">›</button>
-    <button class="btn sm" id="sprzDzis">Dziś</button></div>`;
+    <button class="btn sm" id="sprzDzis">Dziś</button>
+    <div class="spacer"></div>${pasekZrodla}</div>`;
 
   if(SPRZ_BLAD === 'lokalnie') return `<div class="topbar"><h1>Sprzedaż</h1></div>${pasek}
     <div class="card"><div class="empty">Sprzedaż jest zapisywana na serwerze — z pliku
@@ -7672,7 +7772,7 @@ function vSprzedaz(){
     <div class="card"><div class="empty">${esc(SPRZ_BLAD)}</div></div>`;
 
   return `<div class="topbar"><h1>Sprzedaż</h1>
-    <span class="sub">co automaty naprawdę sprzedały, wprost z ich raportów</span></div>
+    <span class="sub">co naprawdę zeszło — automaty i Too Good To Go</span></div>
   ${pasek}
   ${SPRZ_WYNIK ? `<div class="hint" style="margin:-6px 0 12px">${esc(SPRZ_WYNIK)}</div>` : ''}
 
@@ -7680,14 +7780,19 @@ function vSprzedaz(){
     <div class="tile"><div class="lab">Sprzedanych zestawów</div>
       <div class="val num">${znane.length}</div>
       <div class="sub2">${nieznane.length ? nieznane.length + ' nierozpoznanych' : 'wszystkie rozpoznane'}</div></div>
-    <div class="tile"><div class="lab">Wg cennika</div><div class="val num">${zl(sumaCennik)}</div>
-      <div class="sub2">tyle miało wpłynąć</div></div>
-    <div class="tile"><div class="lab">Wg automatów</div><div class="val num">${zl(sumaEldrut)}</div>
+    <div class="tile"><div class="lab">Wg cennika</div><div class="val num">${
+      zAutomatow.length ? zl(sumaCennik) : '<span class="mut">—</span>'}</div>
+      <div class="sub2">${zAutomatow.length
+        ? 'tyle miało wpłynąć' + (tggWkafelku ? ' z automatów' : '')
+        : 'w TGG nie ma cennika'}</div></div>
+    <div class="tile"><div class="lab">Utarg</div><div class="val num">${zl(sumaEldrut)}</div>
       <div class="sub2">${zCennika ? 'w tym ' + zCennika + ' z cennika — automat podał zero'
-        : 'tyle zaraportowały'}</div></div>
+        : tggWkafelku ? 'automaty i TGG razem' : 'tyle zaraportowały automaty'}</div></div>
     <div class="tile"><div class="lab">Różnica</div>
-      <div class="val num">${zl(sumaEldrut - sumaCennik)}</div>
-      <div class="sub2">rabaty i zmiany cen</div></div>
+      <div class="val num">${zAutomatow.length ? zl(utargAut - sumaCennik)
+                                               : '<span class="mut">—</span>'}</div>
+      <div class="sub2">${zAutomatow.length ? 'rabaty i zmiany cen w automatach'
+                                            : 'nie ma się do czego porównać'}</div></div>
   </div>
 
   <div class="card" style="margin-bottom:12px"><h2 style="margin:0 0 4px">O której schodzi towar</h2>
@@ -7741,19 +7846,22 @@ function vSprzedaz(){
     ${raportTygodnia()}
   </div>
 
-  <div class="card" style="margin-bottom:12px"><h2 style="margin:0 0 4px">Sprzedaż dnia po automatach</h2>
+  <div class="card" style="margin-bottom:12px"><h2 style="margin:0 0 4px">Sprzedaż dnia</h2>
     <div class="tw przyklej"><table data-tbl="sprzDni" data-no-sort-now><thead><tr>
       <th>Dzień</th>
       ${active(DB.machines).map(m=>`<th class="r" title="${esc(m.name)}">${esc(m.code || m.name)}</th>`).join('')}
+      ${jestTggWmies ? '<th class="r" title="Too Good To Go">TGG</th>' : ''}
       <th class="r">Razem</th><th class="r">7 dni</th><th class="r">30 dni</th>
     </tr></thead><tbody>${[...dni].reverse().map(d=>`<tr>
       <td>${esc(dataKrotko(d.iso))} <span class="mut small">${esc(dzienNazwa(d.iso))}</span></td>
       ${active(DB.machines).map(m=>`<td class="r num">${
         d.wg[m.id] ? zl(d.wg[m.id]) : '<span class="mut">—</span>'}</td>`).join('')}
+      ${jestTggWmies ? `<td class="r num">${
+        tggDni[d.iso] ? zl(tggDni[d.iso]) : '<span class="mut">—</span>'}</td>` : ''}
       <td class="r num">${d.suma ? zl(d.suma) : '<span class="mut">—</span>'}</td>
       <td class="r num mut">${zl(d.s7)}</td>
       <td class="r num mut">${zl(d.s30)}</td></tr>`).join('') ||
-      `<tr><td colspan="${active(DB.machines).length + 4}" class="empty">Ten miesiąc jeszcze
+      `<tr><td colspan="${active(DB.machines).length + (jestTggWmies ? 5 : 4)}" class="empty">Ten miesiąc jeszcze
         nie nadszedł.</td></tr>`}</tbody></table></div></div>
 
   <div class="card" style="margin-bottom:12px"><h2 style="margin:0 0 4px">Automat po automacie</h2>
