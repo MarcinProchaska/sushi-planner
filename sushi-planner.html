@@ -8831,7 +8831,7 @@ function vSets(){
 function editSet(id){
   const st = id ? clone(CALC.set(id))
     : {id:uid('set'), name:'', entries:[], comps:[], photo:null, opis:'',
-       tggCena:null, tggOpak:null,
+       tggCena:null, tggOpak:null, tggProwizja:null, tggProwizjaMin:null,
        prices:{vending:null, dostawa:null}, vats:Object.assign({}, DB.settings.vats)};
   migrateChannels(st);
   st.comps = st.comps||[];
@@ -9710,8 +9710,15 @@ async function wczytajSprzedazPulpit(){
 /** Sumy kwot: wiersz na automat, kolumna na okno czasu.
 
     Okna liczą się WSTECZ OD DNIA Z PASKA, nie od dzisiaj — Pulpit cały jest o wybranym
-    dniu i kafelek nie ma powodu mówić o czym innym niż reszta ekranu. */
-function sumySprzedazyPulpit(){
+    dniu i kafelek nie ma powodu mówić o czym innym niż reszta ekranu.
+
+    `tylkoAut` zdejmuje z rachunku paczki Too Good To Go. Kafelek na Pulpicie ma mówić
+    o AUTOMATACH i tylko o nich (decyzja właściciela, 12.2026) — tak też jest podpisany
+    od zawsze. Paczki schodzą wieczorem, po ostatnim objeździe, więc doliczone do dnia
+    zmieniałyby liczbę, na którą patrzy się rano, i mieszały dwie różne rzeczy: utarg
+    maszyn stojących w mieście z resztą, która poszła inną drogą. Ekran dnia pokazuje
+    oba źródła — tam jest na to miejsce i osobna kolumna. */
+function sumySprzedazyPulpit(tylkoAut){
   const koniec = DAY || todayISO();
   const wczoraj = przesunISO(koniec, -1);
   /* Okna 7 i 30 dni kończą się NA WCZORAJ, nie na dniu z paska. Dzień bieżący jest
@@ -9724,7 +9731,8 @@ function sumySprzedazyPulpit(){
   Object.keys(SPRZ_PUL || {}).forEach(k=>{
     const w = SPRZ_PUL[k];
     if(!w || !w.czas) return;
-    const iso = isoSprzedazy(w.czas), kwota = w.kwota || 0;
+    if(tylkoAut && zrodloWpisu(w) === 'tgg') return;
+    const iso = isoSprzedazy(w.czas), kwota = kwotaSprz(w);
     if(iso > koniec || iso < d30od) return;
     if(iso === koniec) razem.dzien += kwota;
     if(iso === wczoraj) razem.poprz += kwota;
@@ -9763,7 +9771,7 @@ function dniSprzedazyPulpitu(){
     const iso = isoSprzedazy(w.czas);
     if(iso > koniec || iso < start) return;
     const d = wg[iso] || (wg[iso] = {maszyny: {}, suma: 0, nier: 0, tgg: 0});
-    const kwota = w.kwota || 0;
+    const kwota = kwotaSprz(w);
     d.suma += kwota;
     /* Sprzedaż z Too Good To Go nie ma automatu i NIE jest przez to nierozpoznana —
        ona po prostu wyszła inną drogą. Wrzucona do kolumny „Nieroz." wyglądałaby
@@ -10071,7 +10079,7 @@ function kartaSprzedazyPulpitu(){
     return `<a class="card" id="pulSprzedaz" href="#" data-go="dSprzedaz">
       <div class="empty">Wczytuję sprzedaż…</div></a>`;
   }
-  const s = sumySprzedazyPulpit();
+  const s = sumySprzedazyPulpit(true);   // sam utarg automatów — tak, jak kafelek pisze
   // Przy dniu dzisiejszym podpis nie jest potrzebny: Pulpit cały jest o dniu z paska,
   // a pasek stoi metr wyżej i mówi „czwartek 05.11". Słowo „dziś" powtarzało to trzeci raz
   // i zabierało wiersz. Przy każdym INNYM dniu podpis zostaje, bo wtedy niesie treść —
@@ -12838,11 +12846,11 @@ function zaladunekVsSprzedaz(okno){
        o cały kanał i wyglądałoby to na towar, który został na półce. */
     const zr = zrodloWpisu(w);
     if(zr === 'tgg'){ const tg = we(automaty, 'tgg');
-                      tg.sprzSzt++; tg.sprzZl += w.kwota || 0; }
+                      tg.sprzSzt++; tg.sprzZl += kwotaSprz(w); }
     else if(w.maszyna){ const am = we(automaty, w.maszyna);
-                   am.sprzSzt++; am.sprzZl += w.kwota || 0; }
+                   am.sprzSzt++; am.sprzZl += kwotaSprz(w); }
     if(w.zestaw){ const zz = we(zestawy, w.zestaw);
-                  zz.sprzSzt++; zz.sprzZl += w.kwota || 0; }
+                  zz.sprzSzt++; zz.sprzZl += kwotaSprz(w); }
   });
 
   return {od, koniec, dniZal, zestawy, automaty};
@@ -12858,6 +12866,35 @@ function zaladunekVsSprzedaz(okno){
 const ZRODLA = [{k: 'aut', l: 'Automaty'}, {k: 'tgg', l: 'Too Good To Go'}];
 const zrodloWpisu = w => (w && w.kanal === 'tgg') ? 'tgg' : 'aut';
 const zrodloNazwa = k => (ZRODLA.find(z => z.k === k) || {l: 'Wszystko'}).l;
+
+/** Prowizja Too Good To Go od JEDNEJ paczki, w złotych netto. `null` znaczy „nie wiemy".
+
+    Liczy się od CENY ZESTAWU, nie od kwoty, którą zapłacił klient: opłata za opakowanie
+    wpływa do nas w całości, więc najpierw ją odejmujemy. Dolna granica to prawdziwa reguła
+    TGTG, nie zaokrąglenie — przy paczce za 8,72 zł procent dałby 2,12 zł, a na fakturze
+    stoi 2,75 zł. Obie liczby (procent i minimum) stoją przy zestawie, w Ustawieniach.
+
+    Zestaw bez wpisanej stawki daje `null`, a nie zero: zero znaczyłoby, że TGTG nic
+    nie pobrał, a my po prostu nie wiemy ile — i lepiej, żeby było to widać. */
+function prowizjaTgg(w){
+  if(!w || zrodloWpisu(w) !== 'tgg') return null;
+  const z = (DB.sets || []).find(x => x.id === w.zestaw);
+  if(!z || z.tggProwizja == null) return null;
+  const cenaZest = Math.max(0, (w.kwota || 0) - (z.tggOpak || 0));
+  if(!cenaZest) return 0;
+  return Math.max(z.tggProwizjaMin || 0, Math.round(cenaZest * z.tggProwizja) / 100);
+}
+
+/** Kwota jednej sprzedaży tak, jak wchodzi do WSZYSTKICH zestawień.
+
+    Przy automacie to po prostu kwota z automatu. Przy paczce TGG — kwota pomniejszona
+    o prowizję, czyli **tyle, ile z niej naprawdę zostaje w lokalu** (decyzja właściciela,
+    12.2026). Utarg z obu kanałów stoi wtedy w jednej kolumnie i znaczy to samo.
+
+    Surowej kwoty NIE nadpisujemy w pliku sprzedaży: jest świadkiem tego, co zapłacił
+    klient, zgadza się co do grosza z rozliczeniem TGTG i dzięki temu zmiana stawki
+    w Ustawieniach przelicza całą historię. Pokazuje ją karta „Prowizja Too Good To Go". */
+function kwotaSprz(w){ return ((w && w.kwota) || 0) - (prowizjaTgg(w) || 0); }
 let SPRZ_ZRODLO = 'all';                 // all | aut | tgg — pastylka nad ekranem
 
 function kartaZaladunekVsSprzedaz(){
@@ -13172,7 +13209,7 @@ function dzienneSprzedazy(wpisy){
     if(!kto) return;
     const iso = isoSprzedazy(w.czas);
     const dz = d[iso] || (d[iso] = {});
-    dz[kto] = (dz[kto] || 0) + (w.kwota || 0);
+    dz[kto] = (dz[kto] || 0) + kwotaSprz(w);
   });
   return d;
 }
@@ -14798,15 +14835,37 @@ function vSprzedaz(){
      „Różnica" dla niej z definicji wyjdzie zero — i trzeba powiedzieć, ilu pozycji
      to dotyczy, bo inaczej zgodność cennika z utargiem wyglądałaby na dowód. */
   const zCennika = znane.filter(w=>w.zCennika).length;
-  const sumaEldrut = znane.reduce((a,w)=>a + (w.kwota || 0), 0);
+  const sumaEldrut = znane.reduce((a,w)=>a + kwotaSprz(w), 0);
   /* „Wg cennika" i „Różnica" liczą WYŁĄCZNIE sprzedaż z automatów. W Too Good To Go nie
      ma cennika — ten sam zestaw idzie w paczce raz za dziesięć złotych, raz za trzydzieści
      — więc doliczenie go po cenie vendingowej zrobiłoby z całego kanału jeden wielki
      „rabat", którego nikt nikomu nie udzielił. */
   const zAutomatow = znane.filter(w=>zrodloWpisu(w) !== 'tgg');
   const sumaCennik = zAutomatow.reduce((a,w)=>a + (cena(w.zestaw) || 0), 0);
-  const utargAut = zAutomatow.reduce((a,w)=>a + (w.kwota || 0), 0);
+  const utargAut = zAutomatow.reduce((a,w)=>a + kwotaSprz(w), 0);
   const tggWkafelku = znane.length - zAutomatow.length;
+
+  /* Prowizja Too Good To Go. Rachunek siedzi w `prowizjaTgg` i `kwotaSprz` — tutaj
+     tylko zbieramy go w tabelę. Jedyne miejsce w aplikacji, gdzie widać kwotę SUROWĄ,
+     czyli tę zapłaconą przez klienta: po to, żeby dało się porównać kolumnę z rozliczeniem
+     TGTG co do grosza. Wszędzie indziej stoi kwota po prowizji. */
+  const paczki = znane.filter(w=>zrodloWpisu(w) === 'tgg');
+  const prowZnana = paczki.filter(w=>prowizjaTgg(w) != null);
+  const sumaProw = prowZnana.reduce((a2,w)=>a2 + prowizjaTgg(w), 0);
+  const zaplaconeTgg = paczki.reduce((a2,w)=>a2 + (w.kwota || 0), 0);
+  // Grupowanie po zestawie: tabela odpowiada na pytanie „ile z której paczki zostaje",
+  // a to jest pytanie o zestaw, nie o dzień.
+  const prowWg = {};
+  paczki.forEach(w=>{
+    const z = DB.sets.find(x=>x.id === w.zestaw);
+    const k = z ? z.id : '—';
+    const g = prowWg[k] || (prowWg[k] = {nazwa: z ? z.name : 'nierozpoznane', n:0,
+                                         zaplacone:0, opak:0, prow:0, bezStawki:0});
+    g.n++; g.zaplacone += (w.kwota || 0); g.opak += z ? (z.tggOpak || 0) : 0;
+    const pr = prowizjaTgg(w);
+    if(pr == null) g.bezStawki++; else g.prow += pr;
+  });
+  const prowWiersze = wgZestawow(Object.entries(prowWg), ([k])=>k);
 
   /* NIE `grupuj` — tak nazywa się globalny formater liczb i lokalna nazwa go tu
      przykrywała. Każde `grupuj(123)` dopisane w tej funkcji wołało tę strzałkę
@@ -14815,7 +14874,7 @@ function vSprzedaz(){
     const g = {};
     znane.forEach(w=>{ const k = klucz(w); if(!k) return;
       const x = g[k] || (g[k] = {n:0, eldrut:0, cennik:0});
-      x.n++; x.eldrut += (w.kwota || 0); x.cennik += (cena(w.zestaw) || 0); });
+      x.n++; x.eldrut += kwotaSprz(w); x.cennik += (cena(w.zestaw) || 0); });
     return g;
   };
   /* Sprzedaże zbiorcze zniekształcają podział na zestawy — nie na tyle, żeby je ukrywać,
@@ -14841,8 +14900,8 @@ function vSprzedaz(){
   wpisyZOknem.forEach(w=>{
     const iso = isoSprzedazy(w.czas);
     const d = dzienna[iso] || (dzienna[iso] = {suma: 0, szt: 0, wg: {}});
-    d.suma += (w.kwota || 0); d.szt++;
-    if(w.maszyna) d.wg[w.maszyna] = (d.wg[w.maszyna] || 0) + (w.kwota || 0);
+    d.suma += kwotaSprz(w); d.szt++;
+    if(w.maszyna) d.wg[w.maszyna] = (d.wg[w.maszyna] || 0) + kwotaSprz(w);
   });
   const dzienSumy = (iso)=> (dzienna[iso] || {suma: 0}).suma;
 
@@ -14883,14 +14942,14 @@ function vSprzedaz(){
     <td class="r num mut"><span class="mut">—</span></td>
     <td class="r num"><span class="mut">—</span></td>
     <td class="r num mut"><span class="mut">—</span></td>
-    <td class="r num">${zl(tggWpisy.reduce((a, w)=>a + (w.kwota || 0), 0))}</td></tr>` : '';
+    <td class="r num">${zl(tggWpisy.reduce((a, w)=>a + kwotaSprz(w), 0))}</td></tr>` : '';
 
   // Ta sama kolumna, co na ekranie dnia — obie tabele czytają tę samą sprzedaż
   // i muszą ją pokazywać w tym samym rozbiciu.
   const tggDni = {};
   wpisy.forEach(w=>{ if(zrodloWpisu(w) !== 'tgg' || !w.czas) return;
     const iso = isoSprzedazy(w.czas);
-    tggDni[iso] = (tggDni[iso] || 0) + (w.kwota || 0); });
+    tggDni[iso] = (tggDni[iso] || 0) + kwotaSprz(w); });
   // Kolumna pokazuje się dopiero wtedy, gdy jest w niej cokolwiek — do pierwszej
   // paczki pusta kolumna tylko zwężałaby sześć sąsiednich.
   const jestTggWmies = Object.keys(tggDni).length > 0;
@@ -14951,13 +15010,51 @@ function vSprzedaz(){
         : 'w TGG nie ma cennika'}</div></div>
     <div class="tile"><div class="lab">Utarg</div><div class="val num">${zl(sumaEldrut)}</div>
       <div class="sub2">${zCennika ? 'w tym ' + zCennika + ' z cennika — automat podał zero'
-        : tggWkafelku ? 'automaty i TGG razem' : 'tyle zaraportowały automaty'}</div></div>
+        : tggWkafelku ? 'automaty i TGG po prowizji' : 'tyle zaraportowały automaty'}</div></div>
     <div class="tile"><div class="lab">Różnica</div>
       <div class="val num">${zAutomatow.length ? zl(utargAut - sumaCennik)
                                                : '<span class="mut">—</span>'}</div>
       <div class="sub2">${zAutomatow.length ? 'rabaty i zmiany cen w automatach'
                                             : 'nie ma się do czego porównać'}</div></div>
+    ${paczki.length ? `<div class="tile"><div class="lab">Prowizja TGG</div>
+      <div class="val num">${prowZnana.length ? zl(sumaProw) : '<span class="mut">—</span>'}</div>
+      <div class="sub2">${prowZnana.length
+        ? 'netto, ' + num(100 * sumaProw / (zaplaconeTgg || 1), 1) + '% tego, co zapłacili klienci'
+        : 'brak stawek w Ustawieniach'}</div></div>` : ''}
   </div>
+
+  ${paczki.length ? `<div class="card" style="margin-bottom:12px">
+    <h2 style="margin:0 0 4px">Prowizja Too Good To Go</h2>
+    <div class="hint" style="margin-bottom:10px">TGTG pobiera prowizję od <b>ceny zestawu</b>,
+      a opłata za opakowanie wpływa do nas w całości — dlatego najpierw ją odejmujemy.
+      Przy tanich paczkach obowiązuje kwota minimalna zamiast procentu. Prowizja jest
+      <b>netto</b>; TGTG dolicza do niej VAT 23%, który odliczamy.
+      Stawki ustawiasz w <b>Narzędzia → Ustawienia</b>.<br>
+      <b>To jedyna tabela, która pokazuje kwotę zapłaconą przez klienta</b> — po to, żeby dało
+      się ją porównać z rozliczeniem TGTG. W utargu, w raportach i na wykresach stoi już
+      kwota po prowizji, czyli tyle, ile z paczki naprawdę zostaje.</div>
+    <div class="tabw"><table class="tw tabprow">
+      <colgroup><col style="width:auto"><col style="width:70px"><col style="width:100px">
+        <col style="width:110px"><col style="width:110px"><col style="width:110px"></colgroup>
+      <thead><tr><th>Zestaw</th><th class="r">Paczek</th><th class="r">Zapłacili klienci</th>
+        <th class="r">Opakowania</th><th class="r">Prowizja</th><th class="r">Nasz utarg</th></tr></thead>
+      <tbody>${prowWiersze.map(([k,g])=>`<tr><td>${esc(g.nazwa)}</td>
+        <td class="r">${g.n}</td><td class="r">${zl(g.zaplacone)}</td>
+        <td class="r">${zl(g.opak)}</td>
+        <td class="r">${g.bezStawki === g.n ? '<span class="mut">—</span>' : zl(g.prow)}</td>
+        <td class="r">${zl(g.zaplacone - g.prow)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><th>Razem</th><th class="r">${paczki.length}</th>
+        <th class="r">${zl(zaplaconeTgg)}</th>
+        <th class="r">${zl(prowWiersze.reduce((a2,[,g])=>a2 + g.opak, 0))}</th>
+        <th class="r">${prowZnana.length ? zl(sumaProw) : '<span class="mut">—</span>'}</th>
+        <th class="r">${zl(zaplaconeTgg - sumaProw)}</th></tr></tfoot>
+    </table></div>
+    ${paczki.length - prowZnana.length ? `<div class="hint" style="margin-top:8px">
+      ${paczki.length - prowZnana.length} ${paczki.length - prowZnana.length === 1
+        ? 'paczka nie ma' : 'paczek nie ma'} wpisanej stawki prowizji — wchodzą do utargu
+      <b>w pełnej kwocie</b>, bo nie wiemy, ile z nich potrącono. Dopisz stawkę
+      w Ustawieniach, a historia przeliczy się sama.</div>` : ''}
+  </div>` : ''}
 
   <div class="card" style="margin-bottom:12px"><h2 style="margin:0 0 4px">O której schodzi towar</h2>
     <div class="hint" style="margin-bottom:10px">Rozkład godzinowy wszystkich sprzedaży
@@ -15100,7 +15197,7 @@ function nieznaneNazwy(){
     if(!nazwa) return;
     const klucz = nazwa.toLowerCase();
     const g = wg[klucz] || (wg[klucz] = {nazwa: nazwa, ile: 0, kwota: 0});
-    g.ile++; g.kwota += w.kwota || 0;
+    g.ile++; g.kwota += kwotaSprz(w);
   });
   return Object.keys(wg).map(k=>wg[k]).sort((a, b)=>b.ile - a.ile);
 }
@@ -15440,6 +15537,15 @@ function vSet(){
       }catch(err){ alert('Nieprawidłowy plik.'); } };
       r.readAsText(f);
     });
+    /* Stawki Too Good To Go: zapis po opuszczeniu pola. Puste pole zostaje puste —
+       to nie to samo, co zero: zero znaczy „TGTG nie pobiera", a puste „nie wiemy,
+       więc nie liczymy". */
+    document.querySelectorAll('[data-tgg]').forEach(inp=>inp.addEventListener('change',()=>{
+      const z = DB.sets.find(x=>x.id===inp.dataset.tgg); if(!z) return;
+      const v = inp.value.trim();
+      z[inp.dataset.pole] = v === '' ? null : Math.max(0, parseFloat(v.replace(',','.'))||0);
+      save(); render();
+    }));
     // kategorie rolek: zapis po opuszczeniu pola, nie po każdym znaku
     document.querySelectorAll('[data-katn]').forEach(inp=>inp.addEventListener('change',()=>{
       const k = DB.cats.find(x=>x.id===inp.dataset.katn); if(!k) return;
@@ -15529,6 +15635,31 @@ function vSet(){
             czeka na kliknięcie.</div></div>
       </div>
       <div style="margin-top:12px"><button class="btn pri" id="saveSet">Zapisz ustawienia</button></div></div>
+
+    <div class="card"><h2>Too Good To Go</h2>
+      <div class="hint">TGTG pobiera prowizję od <b>ceny zestawu</b>, a nie od całej kwoty,
+        którą zapłacił klient: <b>opłata za opakowanie wpływa do nas w całości</b>. Prowizja
+        ma dolną granicę — przy tanich paczkach TGTG liczy kwotę minimalną zamiast procentu
+        (paczka za 8,72 zł: 27,5% dałoby 2,12 zł, a na fakturze stoi 2,75 zł).<br>
+        Kwota z raportu sprzedaży to <b>cena zestawu razem z opakowaniem</b> — stąd opakowanie
+        musi tu stać, inaczej prowizja wyszłaby za wysoka. Stawki poniżej przeliczone
+        z faktur TGTG za październik i listopad 2026; poprawisz je, gdy zmieni się umowa.</div>
+      <div class="tabw" style="margin-top:10px"><table class="tw tabtgg">
+        <colgroup><col style="width:auto"><col style="width:120px"><col style="width:120px"><col style="width:130px"></colgroup>
+        <thead><tr><th>Zestaw</th><th class="r">Prowizja (%)</th><th class="r">Minimum (zł)</th>
+          <th class="r">Opakowanie (zł)</th></tr></thead>
+        <tbody>${active(DB.sets).map(z=>`<tr><td>${esc(z.name)}</td>
+          <td class="r"><input class="tggp" data-tgg="${z.id}" data-pole="tggProwizja"
+            type="number" step="0.1" min="0" max="100" value="${z.tggProwizja??''}"></td>
+          <td class="r"><input class="tggp" data-tgg="${z.id}" data-pole="tggProwizjaMin"
+            type="number" step="0.01" min="0" value="${z.tggProwizjaMin??''}"></td>
+          <td class="r"><input class="tggp" data-tgg="${z.id}" data-pole="tggOpak"
+            type="number" step="0.01" min="0" value="${z.tggOpak??''}"></td></tr>`).join('')}</tbody>
+      </table></div>
+      <div class="hint" style="margin-top:8px">Puste pole prowizji znaczy, że przy tym zestawie
+        <b>nie liczymy jej wcale</b> — w zestawieniach stanie kreska, a nie zero. Zero to liczba
+        i mówiłoby, że TGTG nic nie pobiera.</div>
+    </div>
 
     <div class="card"><h2>Etykiety na opakowania</h2>
       <div class="hint">Naklejka 90 × 130 mm z rolki — <b>tego formatu ani marginesu
