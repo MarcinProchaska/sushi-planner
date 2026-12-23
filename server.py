@@ -2123,7 +2123,10 @@ class Handler(BaseHTTPRequestHandler):
 POLA_CEN = {
     'ingredients': ('packPrice',),
     'items': ('prices', 'vats', 'sheetNet', 'sheetFc'),
-    'sets': ('prices', 'vats', 'sheetFc'),
+    # Ceny i stawki Too Good To Go to też pieniądze: cena paczki, opłata za opakowanie
+    # i prowizja, od której liczy się, ile z paczki zostaje. Kucharzowi niepotrzebne.
+    'sets': ('prices', 'vats', 'sheetFc', 'tggCena', 'tggOpak',
+             'tggProwizja', 'tggProwizjaMin'),
 }
 
 
@@ -2318,6 +2321,9 @@ def dopasuj_sprzedaz(data):
     Wtedy pieniądze leżą w koszyku „Nierozpoznane" i nie ma powodu, żeby zostały tam
     na zawsze — brakowało tylko jednej informacji, a teraz jest.
 
+    Paczka z kanału TGG nie ma automatu z definicji — przy niej wystarcza sam zestaw,
+    rozwiązany po nazwie albo przez alias wskazany w karcie „Nierozpoznane".
+
     **Rusza wyłącznie wpisy z polem `nieznane`.** Sprzedaż raz przypisana jest przypisana
     do NASZEGO identyfikatora automatu i zostaje przy nim — numer seryjny służy tylko do
     rozpoznania w chwili przyjęcia. Nie ma gwarancji, że operator nie zmieni sposobu
@@ -2347,20 +2353,28 @@ def dopasuj_sprzedaz(data):
             if not isinstance(w, dict) or 'nieznane' not in w:
                 continue
             wynik['sprawdzone'] += 1
-            maszyna = _maszyna_po_numerze(data, w.get('serial'))
+            # Paczka z innego kanału (TGG) nie ma numeru seryjnego ani szafki i nigdy mieć
+            # nie będzie — wymaganie automatu zostawiłoby cały kanał w „Nierozpoznanych"
+            # na zawsze, choć brakuje w nim wyłącznie zestawu. Ta sama reguła, co przy
+            # przyjęciu: automatu szukamy tylko tam, gdzie kanał jest pusty.
+            kanal = w.get('kanal')
+            maszyna = None if kanal else _maszyna_po_numerze(data, w.get('serial'))
             # Nazwa przed układem szafek — tak samo jak przy przyjęciu. Dzięki temu
             # wskazanie aliasu i kliknięcie „Dopasuj ponownie" naprawia całą historię
             # tej nazwy naraz, a nie tylko sprzedaże, które akurat trafiły w swoją szafkę.
             zid = (w.get('zestaw') or _zestaw_po_nazwie(data, w.get('nazwa'))
                    or szafki.get(str(w.get('szafka'))))
-            if not (maszyna and zid):
+            if not (zid and (maszyna or kanal)):
                 wynik['zostalo'] += 1
                 continue
-            w['maszyna'] = maszyna.get('id')
+            if maszyna:
+                w['maszyna'] = maszyna.get('id')
             w['zestaw'] = zid
             # Kwoty uzupełniamy tylko tam, gdzie jej nie ma — raz zapisana kwota
-            # z automatu jest odczytem i nie wolno jej nadpisać cennikiem.
-            if not w.get('kwota'):
+            # z automatu jest odczytem i nie wolno jej nadpisać cennikiem. W TGG cennika
+            # nie ma w ogóle (ten sam zestaw idzie raz za 10 zł, raz za 30), więc kwota
+            # zostaje taka, jaką podał raport, nawet gdyby była pusta.
+            if not w.get('kwota') and not kanal:
                 z_cennika = cennik_zestawu(data, zid)
                 if z_cennika:
                     w['kwota'] = z_cennika
