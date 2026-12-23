@@ -5285,6 +5285,19 @@ with sync_playwright() as p:
     # Raport kasowy powstaje po zamknięciu lokalu, więc przebieg o 1:00 bierze dzień
     # poprzedni; drugi dzień to zapas na raport, który spóźnił się o dobę.
     check('konfiguracja czyta dwa dni wstecz', cfgT['dniWstecz'] == 2, cfgT)
+    check('przebieg startuje o 1:00',
+          wezlyT['Codziennie o 1:00']['parameters']['rule']['interval'][0]['expression']
+          == '0 1 * * *', wezlyT['Codziennie o 1:00']['parameters'])
+    # Węzeł HTTP wykonuje się RAZ NA POZYCJĘ, a `jsonBody` i tak składa całą paczkę
+    # z `$input.all()`. Bez `executeOnce` pierwsze żądanie wysyłało komplet, a każde
+    # następne tę samą paczkę: 47 przyjętych i 58 odpowiedzi „powtorzone: 47".
+    # Przy imporcie historycznym to byłyby dwa tysiące żądań po 500 pozycji.
+    for plikW, wezelW in (('n8n-tgg-arkusz.json', 'Wyślij do aplikacji'),
+                          ('n8n-sprzedaz-arkusz.json', 'Wyślij do aplikacji')):
+        wf = json.load(open(os.path.join(KAT, plikW), encoding='utf-8'))
+        wez = {w['name']: w for w in wf['nodes']}.get(wezelW, {})
+        check('%s: wysyłka idzie jednym żądaniem na paczkę' % plikW,
+              wez.get('executeOnce') is True, wez.get('executeOnce'))
 
     wierszeT = [
       # Jedno zamówienie, cztery paczki, TA SAMA SEKUNDA i te same kwoty — to jest powód,
@@ -5788,6 +5801,26 @@ with sync_playwright() as p:
             && zrodloWpisu({kwota: 1}) === 'aut'
             && zrodloWpisu({kanal: 'tgg'}) === 'tgg'"""))
 
+    # --- kafelek na Pulpicie: same automaty ---
+    # Kafelek jest podpisany „utarg automatów" i ma mówić dokładnie to (decyzja
+    # właściciela, 12.2026). Paczki schodzą wieczorem, po ostatnim objeździe — doliczone
+    # zmieniałyby liczbę, na którą patrzy się rano, i mieszały utarg maszyn stojących
+    # w mieście z resztą, która poszła inną drogą.
+    pg.evaluate("() => go('dHome')"); odswiez(pg, 700)
+    # Fikstura kładzie sprzedaż na WCZORAJ, więc wielka liczba (dzień z paska) jest
+    # pusta, a sprawdzamy okna pod kreską — tam stoi utarg zamkniętego dnia.
+    kaf = pg.evaluate("""() => {
+      const k = document.getElementById('pulSprzedaz');
+      if(!k) return 'brak kafelka';
+      const okna = [...k.querySelectorAll('.okna .kw')].map(x => x.textContent.trim());
+      return {okna: okna, podpis: k.textContent}; }""")
+    check('kafelek Sprzedaży na Pulpicie liczy sam utarg automatów',
+          kaf != 'brak kafelka'
+          and all('150' in x for x in kaf['okna'])
+          and not any('180' in x for x in kaf['okna']), kaf)
+    check('i mówi o tym w podpisie',
+          kaf != 'brak kafelka' and 'utarg automatów' in kaf['podpis'], kaf)
+
     # --- ekran dnia ---
     pg.evaluate("() => go('dSprzedaz')"); odswiez(pg, 700)
     dzien = pg.evaluate("""() => {
@@ -5929,6 +5962,152 @@ with sync_playwright() as p:
       clearTimeout(SRV.timer); SRV.dirty = false;
       SRV.pushNow = z.push; SRV.pull = z.pull;
       delete window.__zapasTgg;
+      save(); go('dHome'); }"""); odswiez(pg, 300)
+
+    sekcja('PROWIZJA TOO GOOD TO GO')
+    # TGTG potrąca prowizję od CENY ZESTAWU, a opłata za opakowanie wpływa do nas
+    # w całości — stąd odjęcie opakowania przed procentem. Liczby w asercjach są
+    # przepisane z faktur TGTG za październik i listopad 2026, nie wymyślone.
+    prow = pg.evaluate("""() => {
+      window.__zapasProw = {sets: DB.sets.slice(), sprz: SPRZ, wyk: SPRZ_WYK, pul: SPRZ_PUL,
+        klucz: SPRZ_PUL_KLUCZ, mies: SPRZ_MIES, blad: SPRZ_BLAD, day: DAY,
+        zrodlo: (typeof SPRZ_ZRODLO === 'undefined' ? 'all' : SPRZ_ZRODLO),
+        zal: Object.assign({}, SPRZ_ZAL), zakres: Object.assign({}, SPRZ_ZAKRES),
+        raport: Object.assign({}, SPRZ_RAPORT),
+        on: SRV.on, user: SRV.user, push: SRV.pushNow, pull: SRV.pull};
+      SRV.pushNow = async () => {}; SRV.pull = async () => {};
+      /* Ekran Ustawień u właściciela pyta serwer o CU 2.0 — przez `file://` kończy się
+         to błędem w konsoli, który wypada dopiero w sekcji BŁĘDÓW na końcu suity, czyli
+         jak najdalej od przyczyny. Podnosząc `SRV.on`, uciszamy sąsiadów. */
+      window.__zapasProw.cu20 = CU20_PYTANO; CU20_PYTANO = true;
+      const z = active(DB.sets).slice(0, 3);
+      window.__zapasProw.stawki = z.map(x => ({zestaw: x, opak: x.tggOpak,
+        proc: (typeof x.tggProwizja === 'undefined' ? null : x.tggProwizja),
+        min: (typeof x.tggProwizjaMin === 'undefined' ? null : x.tggProwizjaMin)}));
+      // Pierwszy zestaw jak KONA (opakowanie 1 zł), drugi jak TOKU (3 zł),
+      // trzeci BEZ stawek — tak wygląda zestaw, którego nikt jeszcze nie ustawił.
+      z[0].tggOpak = 1; z[0].tggProwizja = 27.5; z[0].tggProwizjaMin = 2.75;
+      z[1].tggOpak = 3; z[1].tggProwizja = 27.5; z[1].tggProwizjaMin = 2.75;
+      z[2].tggOpak = null; z[2].tggProwizja = null; z[2].tggProwizjaMin = null;
+      const wcz = przesunISO(todayISO(), -1);
+      const sek = g => Math.floor(new Date(wcz + 'T' + g + ':00').getTime() / 1000);
+      SPRZ_WYK = {
+        // 8,72 zł: cena zestawu 7,72, procent dałby 2,12 — obowiązuje minimum 2,75
+        t0: {czas: sek('19:10'), kwota: 8.72, kanal: 'tgg', zestaw: z[0].id},
+        // 16,45 zł: cena zestawu 15,45 × 27,5% = 4,25 — dokładnie jak na fakturze
+        t1: {czas: sek('19:20'), kwota: 16.45, kanal: 'tgg', zestaw: z[0].id},
+        t2: {czas: sek('19:30'), kwota: 32.74, kanal: 'tgg', zestaw: z[1].id},
+        // zestaw bez stawki — kwota ma wejść w CAŁOŚCI, bo nie wiemy, ile potrącono
+        t3: {czas: sek('19:40'), kwota: 20, kanal: 'tgg', zestaw: z[2].id},
+        a0: {czas: sek('12:00'), kwota: 50, kanal: undefined, zestaw: z[0].id,
+             maszyna: active(DB.machines)[0].id, serial: 'X', szafka: 1}};
+      SPRZ = SPRZ_WYK; SPRZ_PUL = SPRZ_WYK; SPRZ_BLAD = null;
+      SPRZ_MIES = wcz.slice(0, 7); SPRZ_ZRODLO = 'all'; DAY = todayISO();
+      const zak = zakresPulpitu(); SPRZ_PUL_KLUCZ = zak.od + '|' + zak.doo;
+      SRV.on = true; SRV.user = {email: 'szef@lokal.pl', role: 'owner'};
+      save();
+      const licz = k => (typeof prowizjaTgg === 'undefined') ? 'brak funkcji'
+                                                            : prowizjaTgg(SPRZ_WYK[k]);
+      const kw = k => (typeof kwotaSprz === 'undefined') ? 'brak funkcji'
+                                                         : kwotaSprz(SPRZ_WYK[k]);
+      return {min: licz('t0'), proc: licz('t1'), duza: licz('t2'), bezStawki: licz('t3'),
+              aut: licz('a0'), kwMin: kw('t0'), kwProc: kw('t1'), kwBez: kw('t3'),
+              kwAut: kw('a0'), a: z[0].id}; }""")
+
+    # Rachunek: to jedyne miejsce, w którym liczby dają się sprawdzić w pamięci.
+    check('prowizja liczy się od ceny zestawu, nie od kwoty zapłaconej przez klienta',
+          prow['proc'] == 4.25 and prow['duza'] == 8.18, prow)
+    # Minimum nie jest zaokrągleniem — to reguła TGTG i widać ją na każdej fakturze.
+    check('przy tanich paczkach obowiązuje kwota minimalna, nie procent',
+          prow['min'] == 2.75, prow)
+    # Zero znaczyłoby „TGTG nic nie pobrał", a my po prostu nie wiemy ile.
+    check('zestaw bez wpisanej stawki daje „nie wiem", a nie zero',
+          prow['bezStawki'] is None, prow)
+    check('sprzedaż z automatu prowizji nie ma w ogóle', prow['aut'] is None, prow)
+    # `round` na napisie „brak funkcji" (tak wygląda odczyt na kodzie sprzed zmiany)
+    # wywraca cały przebieg wyjątkiem zamiast zgłosić czytelne niepowodzenie.
+    r2 = lambda x: round(x, 2) if isinstance(x, (int, float)) else x
+    check('kwota do zestawień jest pomniejszona o prowizję',
+          r2(prow['kwMin']) == 5.97 and r2(prow['kwProc']) == 12.2, prow)
+    # Paczka bez stawki wchodzi w pełnej kwocie: zaniżenie utargu o zgadywaną prowizję
+    # byłoby gorsze niż nieuwzględnienie jej wcale.
+    check('a bez stawki — w pełnej kwocie', prow['kwBez'] == 20, prow)
+    check('kwota z automatu zostaje nietknięta', prow['kwAut'] == 50, prow)
+
+    # --- ekran Analiz ---
+    pg.evaluate("() => go('sprzedaz')"); odswiez(pg, 800)
+    ekr = pg.evaluate("""() => {
+      const tile = l => { const t = [...document.querySelectorAll('.tile')]
+        .find(x => (x.querySelector('.lab') || {}).textContent === l);
+        return t ? t.querySelector('.val').textContent.trim() : null; };
+      const t = document.querySelector('.tabprow');
+      const wiersz = t ? [...t.tBodies[0].rows].map(r =>
+        [...r.cells].map(c => c.textContent.trim())) : null;
+      const stopka = t ? [...t.tFoot.rows[0].cells].map(c => c.textContent.trim()) : null;
+      return {utarg: tile('Utarg'), prowizja: tile('Prowizja TGG'),
+              glowa: t ? [...t.tHead.rows[0].cells].map(c => c.textContent.trim()) : null,
+              wiersz: wiersz, stopka: stopka}; }""")
+    # 50 zł z automatu + 5,97 + 12,20 + 24,56 + 20 z paczek
+    check('utarg na ekranie Analiz jest już po prowizji',
+          '112,73' in (ekr['utarg'] or ''), ekr)
+    check('a kafelek obok mówi, ile TGTG potrącił',
+          '15,18' in (ekr['prowizja'] or ''), ekr)
+    check('karta prowizji ma kolumnę z kwotą zapłaconą przez klienta',
+          ekr['glowa'] is not None and 'Zapłacili klienci' in ekr['glowa']
+          and 'Nasz utarg' in ekr['glowa'], ekr)
+    # Surowa kwota stoi TYLKO tutaj — po to, żeby dało się porównać z fakturą TGTG.
+    check('i to w niej, a nie w utargu, widać pełne 77,91 zł',
+          ekr['stopka'] is not None and '77,91' in ekr['stopka'][2]
+          and '62,73' in ekr['stopka'][5], ekr['stopka'])
+
+    # --- stawka zmienia historię, a plik sprzedaży zostaje nietknięty ---
+    po = pg.evaluate("""(id) => {
+      const z = DB.sets.find(x => x.id === id);
+      z.tggProwizja = 20; render();
+      const t = document.querySelector('.tabprow');
+      const stopka = t ? [...t.tFoot.rows[0].cells].map(c => c.textContent.trim()) : null;
+      z.tggProwizja = 27.5; render();
+      return {stopka: stopka, surowa: SPRZ_WYK.t1.kwota}; }""", prow['a'])
+    # Prowizja mieszka w ustawieniach, nie we wpisie — więc poprawiona stawka przelicza
+    # całą historię kanału, zamiast obowiązywać od jutra.
+    # 20% zamiast 27,5%: paczka za 16,45 zł daje 3,09 zamiast 4,25, a tania dalej
+    # 2,75 — bo minimum obowiązuje niezależnie od procentu.
+    check('zmiana stawki przelicza historię od razu',
+          po['stopka'] is not None and '14,02' in po['stopka'][4], po)
+    # Kwota z raportu TGTG jest świadkiem tego, co zapłacił klient. Nadpisana — nie dałaby
+    # się już z niczym porównać, a stawki nie można by poprawić wstecz.
+    check('ale kwoty w pliku sprzedaży nikt nie nadpisuje', po['surowa'] == 16.45, po)
+
+    # --- Ustawienia: wszystkie trzy stawki w jednym miejscu ---
+    pg.evaluate("() => go('set')"); odswiez(pg, 700)
+    ust = pg.evaluate("""(id) => {
+      const t = document.querySelector('.tabtgg');
+      if(!t) return 'brak tabeli';
+      const pola = p => t.querySelector('[data-tgg="' + id + '"][data-pole="' + p + '"]');
+      const we = pola('tggOpak');
+      if(we){ we.value = '2.5'; we.dispatchEvent(new Event('change', {bubbles: true})); }
+      const z = DB.sets.find(x => x.id === id);
+      return {glowa: [...t.tHead.rows[0].cells].map(c => c.textContent.trim()),
+              wierszy: t.tBodies[0].rows.length, zapis: z.tggOpak,
+              proc: !!pola('tggProwizja'), min: !!pola('tggProwizjaMin')}; }""", prow['a'])
+    check('Ustawienia mają stawki TGG dla każdego zestawu osobno',
+          ust != 'brak tabeli' and ust['wierszy'] == pg.evaluate("() => active(DB.sets).length")
+          and ust['proc'] and ust['min'], ust)
+    check('i zapisują je po opuszczeniu pola', ust != 'brak tabeli' and ust['zapis'] == 2.5, ust)
+
+    pg.evaluate("""() => {
+      const z = window.__zapasProw;
+      DB.sets = z.sets;
+      z.stawki.forEach(o => { o.zestaw.tggOpak = o.opak; o.zestaw.tggProwizja = o.proc;
+                              o.zestaw.tggProwizjaMin = o.min; });
+      SPRZ = z.sprz; SPRZ_WYK = z.wyk; SPRZ_PUL = z.pul; SPRZ_PUL_KLUCZ = z.klucz;
+      SPRZ_MIES = z.mies; SPRZ_BLAD = z.blad; SPRZ_ZRODLO = z.zrodlo; DAY = z.day;
+      SPRZ_ZAL = z.zal; SPRZ_ZAKRES = z.zakres; SPRZ_RAPORT = z.raport;
+      SRV.on = z.on; SRV.user = z.user;
+      clearTimeout(SRV.timer); SRV.dirty = false;
+      SRV.pushNow = z.push; SRV.pull = z.pull;
+      CU20_PYTANO = z.cu20;
+      delete window.__zapasProw;
       save(); go('dHome'); }"""); odswiez(pg, 300)
 
     sekcja('ZAKUPY: PLIKI PACZEK GRUPUJĄ SIĘ PO NAZWIE')
