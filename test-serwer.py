@@ -914,6 +914,9 @@ try:
               (dzis + '|automat|' + maszyna) in (dane2['data'].get('zdarzenia') or {}),
               list((dane2['data'].get('zdarzenia') or {})))
 
+        def active_pierwszy_zestaw(strona):
+            return strona.evaluate("() => active(DB.sets)[0].id")
+
         print('\n== SPRZEDAŻ Z AUTOMATÓW ==')
         # Automaty ELDRUT raportują każdą sprzedaż osobnym mailem; n8n czyta skrzynkę
         # i wysyła je tutaj. To nie jest przeglądarka i nie jest człowiekiem, więc
@@ -1230,7 +1233,7 @@ try:
         # z cennikiem wyglądałaby na dowód, że wszystko się zgadza.
         check('ekran mówi, ile kwot wzięto z cennika zamiast z automatu', pg.evaluate(
               """() => [...document.querySelectorAll('.tiles .tile')]
-                   .some(t => (t.querySelector('.lab')||{}).textContent === 'Wg automatów'
+                   .some(t => (t.querySelector('.lab')||{}).textContent === 'Utarg'
                          && /z cennika/.test(t.textContent))"""))
         pg.click('[data-alias="Kona Sake"]')
         pg.wait_for_timeout(400)
@@ -1269,6 +1272,49 @@ try:
         check('ale kwoty, którą podał automat, cennik nie nadpisuje',
               plik['<z3@ark>'].get('kwota') == 30.9
               and 'zCennika' not in plik['<z3@ark>'], plik['<z3@ark>'])
+
+        # --- Too Good To Go: siódmy sushimat ---
+        # Paczka z TGG wygląda inaczej niż sprzedaż z automatu: ma czas, kwotę i nazwę
+        # zestawu, a nie ma numeru seryjnego ani szafki. Brak automatu NIE jest przy niej
+        # usterką — bez tego wyjątku cały kanał wpadłby do koszyka na błędy importu.
+        nazwaZest = pg.evaluate("() => CALC.set(active(DB.sets)[0].id).name")
+        wyslij([{'msgId': 'tgg:TGTG-0099001-01', 'kanal': 'tgg', 'czas': teraz - 86400,
+                 'kwota': 23.45, 'nazwa': nazwaZest},
+                {'msgId': 'tgg:TGTG-0099002-01', 'kanal': 'tgg', 'czas': teraz - 86400,
+                 'kwota': 0, 'nazwa': nazwaZest},
+                {'msgId': 'tgg:TGTG-0099003-01', 'kanal': 'tgg', 'czas': teraz - 86400,
+                 'kwota': 15.30, 'nazwa': 'Hosomaki Ogórek'}])
+        plikT = json.load(open(f'{DATA}/sprzedaz-{ym}.json', encoding='utf-8'))
+        wpisT = plikT.get('tgg:TGTG-0099001-01') or {}
+        check('paczka z TGG wchodzi z kanałem i z zestawem po nazwie',
+              wpisT.get('kanal') == 'tgg' and wpisT.get('kwota') == 23.45
+              and wpisT.get('zestaw') == active_pierwszy_zestaw(pg), wpisT)
+        # To jest sedno całego kanału: brak automatu nie może znaczyć „nie rozpoznano".
+        check('i NIE jest nierozpoznana, choć nie ma automatu',
+              'nieznane' not in wpisT and 'maszyna' not in wpisT, wpisT)
+        # Puste pola po szafce i numerze seryjnym udawałyby, że czegoś nie wiemy
+        # o automacie, którego przy tej sprzedaży w ogóle nie ma.
+        check('nie niesie też pustej szafki ani numeru seryjnego',
+              'szafka' not in wpisT and 'serial' not in wpisT, wpisT)
+        # Paczka gratisowa: zestaw wyszedł, pieniądze nie. Właściciel zdecydował,
+        # że takich wierszy nie wpuszczamy — zaniżałyby średnią kwotę paczki.
+        check('paczka za 0 zł jest pomijana, a nie zapisywana z zerem',
+              'tgg:TGTG-0099002-01' not in plikT, list(plikT)[-3:])
+        # Cennika przy TGG nie ma czego podstawiać: ten sam zestaw idzie raz za dziesięć
+        # złotych, raz za trzydzieści.
+        check('i nie dostaje kwoty z cennika', 'zCennika' not in wpisT, wpisT)
+        # Rolka sprzedana à la carte nie jest zestawem — wchodzi z kwotą (pieniądze
+        # wpłynęły), ale z powodem, który nazywa rzecz po imieniu.
+        wpisR = plikT.get('tgg:TGTG-0099003-01') or {}
+        check('nazwa spoza katalogu wchodzi z kwotą i z własnym powodem',
+              wpisR.get('kwota') == 15.3
+              and wpisR.get('nieznane') == 'nazwa spoza katalogu zestawów', wpisR)
+        odp = wyslij([{'msgId': 'tgg:X-1', 'kanal': 'pyszne', 'czas': teraz, 'kwota': 10}])
+        # Literówka w n8n nie ma prawa po cichu założyć czwartego kanału — wtedy
+        # sprzedaż stałaby w zestawieniach jako źródło, którego nikt nie zna.
+        check('nieznany kanał jest odrzucany, a nie przyjmowany po cichu',
+              odp[1].get('przyjete') == 0 and any('pyszne' in x for x in
+                  odp[1].get('odrzucone') or []), odp[1])
 
         check('pracownik nie dopasuje', pgA.evaluate(
               "async () => (await fetch('/api/sprzedaz/dopasuj', {method:'POST'})).status") == 403)
@@ -1529,10 +1575,13 @@ try:
         check('średnia stoi dokładnie w osi swojej kolumny',
               osKol['ile'] > 3 and osKol['ile'] == osKol['liczbowe'] and osKol['max'] < 1,
               osKol)
+        # Lista niesie sześć automatów, pozycję „wszystkie razem" i Too Good To Go —
+        # siódmy punkt sprzedaży pyta o ten sam przekrój, co automaty.
         check('automat wybiera się z listy, nie z sześciu tabel', pg.evaluate("""() => {
           const s = document.getElementById('rapAut');
-          return !!s && s.options.length === active(DB.machines).length + 1
-                 && s.options[0].value === ''; }"""))
+          return !!s && s.options.length === active(DB.machines).length + 2
+                 && s.options[0].value === ''
+                 && [...s.options].some(o => o.value === 'tgg'); }"""))
         check('układ tabeli przełącza się dwoma przyciskami', pg.evaluate("""() => {
           const b = [...document.querySelectorAll('[data-wg] button')].map(x => x.dataset.w);
           return b.join(',') === 'aut,dzien'; }"""))
@@ -1616,9 +1665,13 @@ try:
                       .indexOf('Z załadunku zeszło') >= 0; }"""))
         # Każdy czynny automat ma swój wiersz, także ten, w którym nic nie zeszło —
         # zero przy automacie jest tu informacją, a nie powodem do pominięcia wiersza.
+        # Wiersz Too Good To Go dochodzi tylko wtedy, gdy w oknie jest jego sprzedaż —
+        # pusta pozycja mówiłaby o kanale, którym nic w tych dniach nie wyszło.
         check('każdy czynny automat ma w niej wiersz', pg.evaluate("""() => {
           const t = document.querySelector('table[data-tbl="zalAut"]');
-          return t.tBodies[0].rows.length === active(DB.machines).length; }"""))
+          const tgg = [...t.tBodies[0].rows].filter(r =>
+            r.cells[0].textContent.indexOf('Too Good To Go') >= 0).length;
+          return t.tBodies[0].rows.length === active(DB.machines).length + tgg; }"""))
         # Procent bez mianownika to dzielenie przez zero. Bez planu tygodnia karta ma
         # prawo powiedzieć „—", ale nie ma prawa pokazać liczby.
         check('kolumna „Zeszło" jest albo procentem, albo kreską', pg.evaluate("""() => {
