@@ -45,8 +45,8 @@ Nigdy nie zapisuj pliku „w ciemno". Jeśli wzorzec nie pasuje dokładnie raz �
 
 | Skrypt | Co sprawdza | Czas |
 |---|---|---|
-| `test-offline.py` | 1680 asercji, Playwright, tryb offline | ~80 s |
-| `test-serwer.py` | 541–542 asercje, end-to-end trybu serwerowego, wszystkie trasy API | ~70 s |
+| `test-offline.py` | 1699 asercji, Playwright, tryb offline | ~80 s |
+| `test-serwer.py` | 548–549 asercji, end-to-end trybu serwerowego, wszystkie trasy API | ~70 s |
 | `test-aktualizacji.sh` | pełny cykl samoaktualizacji na prawdziwym repo git | dłużej |
 
 Do iterowania nad jedną rzeczą: `test-offline.py --do NAZWA_SEKCJI` (≈6 s).
@@ -427,6 +427,25 @@ Do iterowania nad jedną rzeczą: `test-offline.py --do NAZWA_SEKCJI` (≈6 s).
   dwa warianty w znaczniku (`.pelna` i `.krotka`), a o tym, który jest widoczny, decyduje
   CSS. Tą samą drogą idzie „zł" przy kwotach (`.jm`): na telefonie powtórzone w każdej
   komórce zabierało tyle miejsca, że „Zeszło" i „Food cost" wypadały poza ekran.
+- **Too Good To Go to TRZECI KANAŁ SPRZEDAŻY, w zestawieniach „siódmy sushimat"** —
+  nie nowy produkt i nie trzeci cennik. We wpisie sprzedaży `kanal: 'tgg'`; brak pola
+  znaczy „automat", więc historia sprzed 1.125 nie wymagała migracji. Trzy rzeczy, które
+  łatwo zepsuć: (1) brak automatu przy paczce NIE jest usterką — serwer szuka automatu
+  tylko wtedy, gdy kanał jest pusty, inaczej cały kanał wpadłby do „Nierozpoznanych";
+  (2) paczka ZESZŁA z załadunku i liczy się w karcie „Z załadunku zeszło" do „Sprzedano";
+  (3) w TGG NIE MA CENNIKA — ten sam zestaw idzie raz za 10 zł, raz za 30, więc kwota
+  bierze się wyłącznie z arkusza, kolumna „Wg cennika" dla TGG milczy, a kafelki
+  „Wg cennika" i „Różnica" liczą samą sprzedaż automatową.
+- **Paczka TGG za 0 zł jest POMIJANA przy przyjęciu** (decyzja właściciela) — to nie jest
+  ten sam przypadek, co „sprzedaż z aplikacji" w automacie, gdzie podstawiamy cenę
+  z cennika: tam automat nie widział zapłaty, tutaj zero bywa prawdziwą ceną, a cennika
+  i tak nie ma. Serwer liczy takie wiersze w `pominiete`, żeby było widać, ile ich było.
+- **Nowa globalna zmienna wywraca CAŁĄ sekcję testu na starym kodzie, nie jedną asercję.**
+  Fikstura sekcji o TGG odkładała `SPRZ_ZRODLO`, którego na kodzie sprzed zmiany nie ma —
+  `ReferenceError` ubił przebieg, zanim padła choć jedna asercja, i wyglądało to na
+  „zero niepowodzeń", czyli dokładnie odwrotnie niż było. Fikstura czyta nowe globalne
+  przez `typeof x === 'undefined' ? … : x`, a odczyty z DOM-u zabezpiecza przed `-1`
+  i `null`. Dopiero wtedy pomiar „ile pada na starym kodzie" cokolwiek znaczy (tu: 14 z 18).
 
 ## Logika obliczeń — nie zmieniaj bez wyraźnego polecenia
 
