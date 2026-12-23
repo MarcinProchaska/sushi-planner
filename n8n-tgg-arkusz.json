@@ -1,0 +1,262 @@
+{
+  "id": "TPjB141I7tXurnm9",
+  "name": "Noto Sushi — sprzedaż z Too Good To Go",
+  "description": "Codzienny import paczek Too Good To Go z arkusza TooGoodToGo do Sushi Plannera (POST /api/sprzedaz, kanal=tgg). Klucz: tgg:&lt;unikalny numer transakcji&gt;.",
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true
+  },
+  "nodes": [
+    {
+      "id": "5b04c18c-ef74-4e07-a43a-247ec52e190d",
+      "name": "Codziennie o 1:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 1 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "fe86d5c1-ec46-492c-99b9-967b2ab317a8",
+      "name": "Konfiguracja",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        224,
+        144
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\n  \"dniWstecz\": 2,\n  \"_opis_dniWstecz\": \"Ile dni wstecz czytać przy każdym przebiegu. Raport kasowy powstaje po zamknięciu lokalu, więc przebieg o 1:00 bierze dzień poprzedni; drugi dzień to zapas na raport, który spóźnił się o dobę. Powtórki nic nie kosztują — ten sam wiersz ma ten sam klucz i aplikacja odbija go jako powtórzony. Przy imporcie historycznym wpisz dużą liczbę (np. 999), puść ręcznie i wróć na 2.\",\n  \"_opis_arkusza\": \"Arkusz TooGoodToGo, zakładka Arkusz1, kolumny: Data i godzina | Nazwa zestawu | Kwota brutto (zł) | Unikalny numer transakcji.\"\n}",
+        "options": {}
+      }
+    },
+    {
+      "id": "4ab61de5-af50-4768-83b6-d5eebf78fac6",
+      "name": "Ręczny start — import historyczny",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        192
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "e7b2e6bd-3747-44ee-a782-1214362566a7",
+      "name": "Okno czasu",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        144
+      ],
+      "parameters": {
+        "jsCode": "// Wejście: węzeł „Konfiguracja\". Wyznacza najstarszy dzień, który jeszcze czytamy.\n// Okno liczymy w dniach wstecz, a nie od ostatniego przebiegu: przebieg, który padł,\n// nie ma jak tego zapamiętać, a powtórka nic nie kosztuje — ten sam wiersz ma ten sam\n// klucz i aplikacja odbija go jako powtórzony.\nconst c = $input.first().json;\nconst dni = Number(c.dniWstecz);\nconst wstecz = (isFinite(dni) && dni > 0) ? Math.floor(dni) : 2;\nconst d = new Date(Date.now() - wstecz * 86400000);\nconst od = d.toLocaleDateString(\"sv-SE\", { timeZone: \"Europe/Warsaw\" });\nreturn [{ json: { od: od, dniWstecz: wstecz } }];"
+      }
+    },
+    {
+      "id": "91f2dd1c-726f-401a-a323-77067185c7d1",
+      "name": "Pobierz raport TGG",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        672,
+        144
+      ],
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "1EKcejBAWbUcTW90z0ubqE15mfu8CdosLhVz8fyO0FKI"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Arkusz1"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "8ZxrFyZJ7zZRnEYF",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "d13720d8-87d1-4ccd-868f-8863385d723e",
+      "name": "Przelicz na paczki",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        144
+      ],
+      "parameters": {
+        "jsCode": "// Raport kasowy Too Good To Go: jeden wiersz = jedna paczka. Kolumny są osobne,\n// więc nie ma tu czego rozczytywać z napisu — inaczej niż przy logach automatów.\n//   Data i godzina | Nazwa zestawu | Kwota brutto (zł) | Unikalny numer transakcji\n//   2026-10-01 19:39:10 | Toka Sake | 32,74 | TGTG-0016843-01\n//\n// Numer transakcji to numer zamówienia i numer paczki w nim („-01\", „-02\"), unikalny\n// co do wiersza — zero powtórzeń na 1985 wierszach arkusza. Jest więc gotowym kluczem\n// i nie trzeba go składać z daty i nazwy: jedno zamówienie potrafi mieć cztery\n// identyczne paczki z tej samej sekundy, a taki klucz skleiłby je w jedną.\nconst od = $(\"Okno czasu\").first().json.od;\n\n/* Godziny w arkuszu są warszawskie. Przeliczamy je bez bibliotek, iteracyjnie —\n   dzięki temu zima i lato same się układają. Sekundy wchodzą do czasu. */\nfunction epochWarszawa(Y, Mo, D, h, mi, se) {\n  const cel = Date.UTC(Y, Mo - 1, D, h, mi, se);\n  let ms = cel;\n  for (let i = 0; i < 2; i++) {\n    const lok = new Date(ms).toLocaleString(\"sv-SE\", { timeZone: \"Europe/Warsaw\" });\n    const p = lok.match(/(\\d{4})-(\\d{2})-(\\d{2})[ T](\\d{2}):(\\d{2}):(\\d{2})/);\n    if (!p) return Math.floor(cel / 1000);\n    const jakoLok = Date.UTC(+p[1], +p[2] - 1, +p[3], +p[4], +p[5], +p[6]);\n    ms = cel - (jakoLok - ms);\n  }\n  return Math.floor(ms / 1000);\n}\n\n// Nagłówki bierzemy po nazwie, ale odpornie na drobne różnice zapisu: arkusz pisze\n// człowiek albo eksport z kasy i spacja w „Kwota brutto (zł)\" potrafi się zmienić.\nfunction pole(r, wzor) {\n  const k = Object.keys(r).find(x => x.toLowerCase().replace(/\\s+/g, \" \").trim()\n                                      .startsWith(wzor));\n  return k ? r[k] : undefined;\n}\n\nconst wynik = [];\nlet poza = 0;\nfor (const it of $input.all()) {\n  const r = it.json || {};\n  const numer = String(pole(r, \"unikalny numer\") || \"\").trim();\n  const czasTekst = String(pole(r, \"data i godzina\") || \"\").slice(0, 19);\n  const d = czasTekst.match(/^(\\d{4})-(\\d{2})-(\\d{2})[ T](\\d{2}):(\\d{2}):(\\d{2})$/);\n  if (!numer || !d) {\n    // Wiersz bez numeru albo bez daty nie ma jak dostać klucza — zgłaszamy go,\n    // zamiast po cichu pomijać. Cichy `continue` to ten sam błąd, co połknięty wyjątek.\n    wynik.push({ json: { ok: false, powod: \"brak numeru transakcji albo daty\",\n                         wiersz: r.row_number, data: czasTekst, numer: numer } });\n    continue;\n  }\n  // Poza oknem — nie błąd, tylko starszy wiersz. Przy codziennym przebiegu to\n  // praktycznie cały arkusz, więc nie ma po co tego nigdzie zgłaszać.\n  if (d[1] + \"-\" + d[2] + \"-\" + d[3] < od) { poza++; continue; }\n\n  const kwotaTekst = String(pole(r, \"kwota\") ?? \"\").replace(/\\s/g, \"\").replace(\",\", \".\");\n  const kwota = Number(kwotaTekst);\n  if (!isFinite(kwota)) {\n    wynik.push({ json: { ok: false, powod: \"nieczytelna kwota\",\n                         wiersz: r.row_number, numer: numer, kwota: kwotaTekst } });\n    continue;\n  }\n\n  wynik.push({ json: {\n    ok: true,\n    msgId: \"tgg:\" + numer,\n    kanal: \"tgg\",\n    // Nazwa zestawu jest przy TGG jedynym świadkiem tego, co wyszło: nie ma szafki,\n    // z której dałoby się zestaw dojść. Nazwy spoza katalogu aplikacja pokaże\n    // w karcie „Nierozpoznane\" i tam człowiek wskazuje, o który zestaw chodzi.\n    nazwa: String(pole(r, \"nazwa\") || \"\").split(\" \").filter(Boolean).join(\" \"),\n    // Paczki za 0 zł (druga pozycja w zamówieniu bywa gratisowa) wysyłamy TAKIE,\n    // JAKIE SĄ. Pomija je Sushi Planner i liczy w polu `pominiete` — reguła\n    // biznesowa mieszka w aplikacji, która ma testy, a nie tutaj.\n    kwota: kwota,\n    czas: epochWarszawa(+d[1], +d[2], +d[3], +d[4], +d[5], +d[6])\n  } });\n}\n\nif (!wynik.length) return [{ json: { ok: false, powod: \"w oknie nie ma żadnego wiersza\",\n                                     od: od, pozaOknem: poza } }];\nreturn wynik;"
+      }
+    },
+    {
+      "id": "cc4a5357-3930-475a-9881-185409f9f308",
+      "name": "Koniec importu",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1344,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "1c72d222-8d46-40bb-9de1-7cece81533d2",
+      "name": "Wyślij do aplikacji",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1344,
+        192
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://tadek103-30103.wykr.es/api/sprzedaz",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { \"sprzedaz\": $input.all().filter(i => i.json.ok).map(i => ({ msgId: i.json.msgId, kanal: i.json.kanal, nazwa: i.json.nazwa, kwota: i.json.kwota, czas: i.json.czas })) } }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "SyIXFAHjDHt7B9RK",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "id": "39d06ddf-3463-488f-9a4e-730c11646301",
+      "name": "Paczkami po 500",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1120,
+        144
+      ],
+      "parameters": {
+        "batchSize": 500,
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Codziennie o 1:00": {
+      "main": [
+        [
+          {
+            "node": "Konfiguracja",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Konfiguracja": {
+      "main": [
+        [
+          {
+            "node": "Okno czasu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ręczny start — import historyczny": {
+      "main": [
+        [
+          {
+            "node": "Konfiguracja",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Okno czasu": {
+      "main": [
+        [
+          {
+            "node": "Pobierz raport TGG",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pobierz raport TGG": {
+      "main": [
+        [
+          {
+            "node": "Przelicz na paczki",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Przelicz na paczki": {
+      "main": [
+        [
+          {
+            "node": "Paczkami po 500",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wyślij do aplikacji": {
+      "main": [
+        [
+          {
+            "node": "Paczkami po 500",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Paczkami po 500": {
+      "main": [
+        [
+          {
+            "node": "Koniec importu",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wyślij do aplikacji",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
