@@ -1431,6 +1431,9 @@ Nazwa zestawu jedzie do aplikacji **bez żadnej obróbki**, bo przy TGG jest jed
 świadkiem tego, co wyszło — szafki, z której dałoby się zestaw dojść, tu nie ma. Nazwy
 spoza katalogu trafiają do karty „Nierozpoznane", gdzie człowiek wskazuje zestaw raz
 i alias zostaje w bazie (arkusz pisze „Toka Sake" tam, gdzie u nas stoi „Toku Sake").
+**„Dopasuj ponownie" przypisuje wtedy paczkę po samym zestawie** — automatu przy niej
+nie ma i nie będzie, a wymaganie go zostawiało cały kanał w „Nierozpoznanych" z aliasem
+zapisanym w bazie (poprawione w 1.126.2).
 
 Paczki za 0 zł wychodzą z workflow **takie, jakie są** — pomija je dopiero Sushi Planner
 i liczy w polu `pominiete`. Reguła biznesowa ma mieszkać tam, gdzie są testy, a nie
@@ -1439,7 +1442,51 @@ w n8n; dwie prawdy o tym, co jest sprzedażą, rozjechałyby się przy pierwszej
 Sekcja **SPRZEDAŻ Z TGG: ROZCZYTANIE W n8n** w `test-offline.py` wyciąga z pliku kod
 węzła i puszcza go na fikstrurach w przeglądarce: cztery paczki z jednej sekundy, kwota
 z przecinkiem i z kropką, paczka za zero, nazwa przepisana 1:1, przeliczenie czasu zimą
-i latem, wiersz spoza okna i wiersz bez numeru transakcji.
+i latem, wiersz spoza okna i wiersz bez numeru transakcji. Sprawdza też **godzinę przebiegu
+i `executeOnce` na wysyłce** — bez tego drugiego węzeł HTTP wysyła tę samą paczkę raz na
+pozycję, czego nie widać po niczym poza licznikiem powtórzeń.
+
+#### Prowizja TGTG (1.127.0)
+
+Too Good To Go pobiera prowizję — i nie od całej kwoty, którą zapłacił klient:
+
+```
+prowizja = max(minimum; procent × (kwota z raportu − opłata za opakowanie))
+```
+
+**Opłata za opakowanie wpływa do nas w całości**, więc przed procentem trzeba ją odjąć;
+bez tego prowizja wychodzi o kilka procent za wysoka. **Minimum to prawdziwa reguła TGTG,
+nie zaokrąglenie**: przy paczce za 8,72 zł cena zestawu wynosi 7,72 zł, 27,5% dałoby
+2,12 zł, a na fakturze stoi 2,75 zł. Reguła przeliczona z faktur za październik
+i listopad 2026 trafia w **każdą pozycję co do grosza** — 16 pozycji zbiorczych
+i wszystkie ceny jednostkowe.
+
+Stawki stoją w **Narzędzia → Ustawienia**, w karcie „Too Good To Go", **osobno dla każdego
+zestawu**: prowizja (%), minimum (zł) i opłata za opakowanie (zł). Puste pole prowizji
+znaczy „nie liczymy" — paczka wchodzi wtedy do utargu w pełnej kwocie, bo zgadywana
+prowizja byłaby gorsza niż żadna.
+
+**Kafelek „Sprzedaż" na Pulpicie liczy SAM utarg automatów** — tak, jak jest podpisany
+od zawsze (decyzja właściciela, 12.2026). Paczki schodzą wieczorem, po ostatnim objeździe,
+więc doliczone zmieniałyby liczbę, na którą patrzy się rano, i mieszały utarg maszyn
+stojących w mieście z resztą, która poszła inną drogą. Oba źródła widać na **ekranie dnia**
+(Pulpit → Sprzedaż), gdzie TGG ma własną kolumnę.
+
+**W pozostałych zestawieniach stoi kwota po prowizji** — utarg dnia, kafelki, tabele, wykresy, raport
+i karta „Z załadunku zeszło" biorą tyle, ile z paczki naprawdę zostaje w lokalu (decyzja
+właściciela). Dzięki temu złotówka z automatu i złotówka z TGG znaczą w jednej kolumnie
+to samo.
+
+**Kwoty w pliku sprzedaży nikt nie nadpisuje.** Surowa kwota jest świadkiem tego, co
+zapłacił klient, zgadza się co do grosza z rozliczeniem TGTG i dzięki temu poprawiona
+stawka przelicza całą historię kanału zamiast obowiązywać od jutra. Pokazuje ją **jedna
+tabela**: karta „Prowizja Too Good To Go" na ekranie Analiz, z kolumnami *Zapłacili
+klienci · Opakowania · Prowizja · Nasz utarg* — do porównania z fakturą.
+
+Prowizja jest **netto**; VAT 23%, który TGTG do niej dolicza, odliczamy. Miesięcznej
+opłaty za platformę (4,99 zł netto) aplikacja nie rozlicza — nie da się jej przypisać
+do paczki. Food costu i marży zestawów prowizja **nie rusza**: to koszt kanału, nie koszt
+surowca, a wliczona w `setCalc` zmieniłaby food cost także dla vendingu.
 
 ### Zakupy: faktury z KSeF
 
@@ -3386,8 +3433,8 @@ w `rysuj()`. Test na to jest w sekcji **GRAFIK: PORZĄDKI I ODPORNOŚĆ**.
 
 ```bash
 pip install playwright && playwright install chromium
-python3 test-offline.py        # 1711 asercji — silnik, widoki, wydruki, grafik, język wizualny  (~80 s)
-python3 test-serwer.py         # 549 asercji — logowanie, poziomy uprawnień, konflikty, PDF, zapisy  (~70 s)
+python3 test-offline.py        # 1731 asercji — silnik, widoki, wydruki, grafik, język wizualny  (~80 s)
+python3 test-serwer.py         # 552 asercje — logowanie, poziomy uprawnień, konflikty, PDF, zapisy  (~70 s)
 bash    test-aktualizacji.sh   #  28 asercji — pełny cykl aktualizacji i wycofania
 ```
 
