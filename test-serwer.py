@@ -672,6 +672,11 @@ try:
         surowe = json.dumps(dane)
         check('w odpowiedzi nie ma ani jednej ceny zakupu',
               '"packPrice"' not in surowe and '"pricePack"' not in surowe, surowe[:200])
+        # Stawki Too Good To Go to też pieniądze: cena paczki, opłata za opakowanie
+        # i prowizja, od której liczy się, ile z niej zostaje w lokalu.
+        check('ani stawek Too Good To Go',
+              not any(('"' + k + '"') in surowe for k in
+                      ('tggCena', 'tggOpak', 'tggProwizja', 'tggProwizjaMin')), surowe[:200])
 
         check('pracownik nie zapisze całej bazy',
               pgA.evaluate("""async () => (await fetch('/api/data',{method:'PUT',
@@ -1309,6 +1314,33 @@ try:
         check('nazwa spoza katalogu wchodzi z kwotą i z własnym powodem',
               wpisR.get('kwota') == 15.3
               and wpisR.get('nieznane') == 'nazwa spoza katalogu zestawów', wpisR)
+        # Alias wskazany w karcie „Nierozpoznane" ma naprawiać całą historię tej nazwy —
+        # i przy TGG nie naprawiał niczego, bo dopasowanie żądało rozpoznanego automatu,
+        # którego paczka nie ma z definicji. 702 paczki wisiały w koszyku na błędy importu
+        # z aliasem już zapisanym w bazie. Ta sama reguła, co przy przyjęciu: automatu
+        # szukamy tylko wtedy, gdy kanał jest pusty.
+        zestawR = active_pierwszy_zestaw(pg)
+        dopT = pg.evaluate("""async (zid) => {
+          const st = await (await fetch('/api/data')).json();
+          st.data.vending = st.data.vending || {};
+          st.data.vending.aliasy = Object.assign({}, st.data.vending.aliasy,
+                                                 {'hosomaki ogórek': zid});
+          await fetch('/api/data', {method: 'PUT',
+                      headers: {'Content-Type': 'application/json'},
+                      body: JSON.stringify({rev: st.rev, data: st.data})});
+          const w = await (await fetch('/api/sprzedaz/dopasuj', {method: 'POST'})).json();
+          await SRV.pull();
+          return w; }""", zestawR)
+        plikT2 = json.load(open(f'{DATA}/sprzedaz-{ym}.json', encoding='utf-8'))
+        wpisR2 = plikT2.get('tgg:TGTG-0099003-01') or {}
+        check('alias naprawia paczkę TGG, choć automatu przy niej nie ma',
+              'nieznane' not in wpisR2 and wpisR2.get('zestaw') == zestawR, (wpisR2, dopT))
+        # Automat dorobiony „dla porządku" przypisałby paczkę do szafki, z której nie
+        # wyszła, a cennik podstawiłby cenę, której w tym kanale nie ma.
+        check('i nie dorabia jej ani automatu, ani ceny z cennika',
+              'maszyna' not in wpisR2 and wpisR2.get('kwota') == 15.3
+              and 'zCennika' not in wpisR2, wpisR2)
+
         odp = wyslij([{'msgId': 'tgg:X-1', 'kanal': 'pyszne', 'czas': teraz, 'kwota': 10}])
         # Literówka w n8n nie ma prawa po cichu założyć czwartego kanału — wtedy
         # sprzedaż stałaby w zestawieniach jako źródło, którego nikt nie zna.
@@ -1747,7 +1779,8 @@ try:
         # Wielka liczba to utarg wybranego dnia — po nią sięga się najczęściej; tydzień
         # i miesiąc stoją pod kreską, bo to już pytanie porównawcze.
         kafel = pg.evaluate("""() => {
-          const k = document.getElementById('pulSprzedaz'), s = sumySprzedazyPulpit();
+          // `true` jak w kafelku: Pulpit pokazuje SAM utarg automatów, bez paczek z TGG.
+          const k = document.getElementById('pulSprzedaz'), s = sumySprzedazyPulpit(true);
           return {duza: k.querySelector('.val').textContent.trim(),
                   podpisow: k.querySelectorAll('.sub2').length,
                   lab: [...k.querySelectorAll('.okna .lab')].map(e => e.textContent.trim()),
