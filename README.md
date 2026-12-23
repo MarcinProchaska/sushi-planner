@@ -1408,6 +1408,39 @@ Nad ekranem Analiz stoi pastylka **wszystko / Automaty / Too Good To Go**, któr
 całym ekranem tak samo jak pasek miesiąca — kafelkami, tabelami, wykresami i raportem.
 Na wykresach TGG dostaje **siódmy kolor z tej samej palety**, co automaty.
 
+#### Import paczek z arkusza (1.126.0)
+
+Raport sprzedaży z Too Good To Go ląduje w Google Sheecie o czterech kolumnach:
+
+```
+Data i godzina | Nazwa zestawu | Kwota brutto (zł) | Unikalny numer transakcji
+2026-12-22 19:39:10 | Toka Sake | 32,74 | TGTG-0016843-01
+```
+
+Workflow `n8n-tgg-arkusz.json` czyta go **raz na dobę, o 1:00** — raport powstaje po
+zamknięciu lokalu, więc częstsze zaglądanie niczego nie przyspiesza — i bierze dwa
+ostatnie dni: wczorajszy i jeden w zapasie, na raport spóźniony o dobę. Wiersze starsze
+odpadają po cichu, bo przy codziennym przebiegu to praktycznie cały arkusz.
+
+Kluczem przeciw duplikatom jest `tgg:<numer transakcji>`, bez daty i nazwy. Numer niesie
+zamówienie i numer paczki w nim (`-01`, `-02`) i jest unikalny co do wiersza — zero
+powtórzeń na 1985 wierszach. Klucz złożony z daty i nazwy **skleiłby paczki w jedną**:
+zamówienie potrafi mieć cztery identyczne paczki z tej samej sekundy.
+
+Nazwa zestawu jedzie do aplikacji **bez żadnej obróbki**, bo przy TGG jest jedynym
+świadkiem tego, co wyszło — szafki, z której dałoby się zestaw dojść, tu nie ma. Nazwy
+spoza katalogu trafiają do karty „Nierozpoznane", gdzie człowiek wskazuje zestaw raz
+i alias zostaje w bazie (arkusz pisze „Toka Sake" tam, gdzie u nas stoi „Toku Sake").
+
+Paczki za 0 zł wychodzą z workflow **takie, jakie są** — pomija je dopiero Sushi Planner
+i liczy w polu `pominiete`. Reguła biznesowa ma mieszkać tam, gdzie są testy, a nie
+w n8n; dwie prawdy o tym, co jest sprzedażą, rozjechałyby się przy pierwszej zmianie.
+
+Sekcja **SPRZEDAŻ Z TGG: ROZCZYTANIE W n8n** w `test-offline.py` wyciąga z pliku kod
+węzła i puszcza go na fikstrurach w przeglądarce: cztery paczki z jednej sekundy, kwota
+z przecinkiem i z kropką, paczka za zero, nazwa przepisana 1:1, przeliczenie czasu zimą
+i latem, wiersz spoza okna i wiersz bez numeru transakcji.
+
 ### Zakupy: faktury z KSeF
 
 Ceny składników wpisywało się ręcznie z faktur — raz na kilka miesięcy, przy okazji audytu.
@@ -3322,6 +3355,8 @@ publikuj.bat             Windows: uruchamia publikuj.ps1
 publikuj.ps1             Windows: wysyłka na GitHuba bez gita
 publikuj.command         macOS: to samo
 n8n-platnosci-cu20.json  workflow n8n: zobowiązania z CU 2.0 → POST /api/platnosci
+n8n-sprzedaz-arkusz.json workflow n8n: logi automatów z arkusza → POST /api/sprzedaz
+n8n-tgg-arkusz.json      workflow n8n: paczki Too Good To Go z arkusza → POST /api/sprzedaz
 test-*.py, test-*.sh     testy (patrz niżej)
 ```
 
@@ -3351,8 +3386,8 @@ w `rysuj()`. Test na to jest w sekcji **GRAFIK: PORZĄDKI I ODPORNOŚĆ**.
 
 ```bash
 pip install playwright && playwright install chromium
-python3 test-offline.py        # 1642 asercje — silnik, widoki, wydruki, grafik, język wizualny  (~75 s)
-python3 test-serwer.py         # 537 asercji — logowanie, poziomy uprawnień, konflikty, PDF, zapisy  (~50 s)
+python3 test-offline.py        # 1711 asercji — silnik, widoki, wydruki, grafik, język wizualny  (~80 s)
+python3 test-serwer.py         # 549 asercji — logowanie, poziomy uprawnień, konflikty, PDF, zapisy  (~70 s)
 bash    test-aktualizacji.sh   #  28 asercji — pełny cykl aktualizacji i wycofania
 ```
 
