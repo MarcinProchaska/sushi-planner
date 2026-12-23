@@ -140,6 +140,7 @@
           "timeout": 120000
         }
       },
+      "executeOnce": true,
       "credentials": {
         "httpHeaderAuth": {
           "id": "SyIXFAHjDHt7B9RK",
