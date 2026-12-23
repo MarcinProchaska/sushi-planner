@@ -1369,6 +1369,45 @@ obowiązującym dziś**, bo historii układu nie trzymamy. Przy oknie trzydziest
 się w międzyczasie zmienić — suma po automatach jest wtedy dokładna, a podział na zestawy
 przybliżony.
 
+### Too Good To Go — siódmy sushimat (1.125.0)
+
+Zestawy, które nie zeszły do wieczora, wyjmujemy z automatów i sprzedajemy przez
+**Too Good To Go**. To ten sam towar, który stał w szafce — wyszedł tylko inną drogą
+i za inne pieniądze. Dlatego TGG nie jest w aplikacji nowym produktem ani drugim cennikiem,
+tylko **trzecim kanałem sprzedaży, który w zestawieniach stoi jak siódmy automat**:
+ma swoją kolumnę, swój wiersz i swoją pozycję na liście raportu.
+
+Wpis sprzedaży dostał jedno nowe pole — `kanal`. **Brak pola znaczy „automat"**, więc
+cała dotychczasowa historia została nietknięta i niczego nie trzeba było migrować.
+Paczka z TGG nie ma numeru seryjnego ani szafki i to jest wpis poprawny, nie kaleki.
+
+Trzy reguły, które z tego wynikają:
+
+- **Brak automatu nie jest usterką.** Sprzedaż bez rozpoznanego automatu trafia normalnie
+  do koszyka „Nierozpoznane"; paczka TGG wpadłaby tam co do jednej i każdy ekran krzyczałby
+  o błędzie importu, którego nie ma. Serwer szuka automatu tylko przy sprzedaży z automatu.
+- **Paczka zeszła z załadunku.** Zestaw fizycznie zniknął z szafki, więc liczy się
+  w karcie „Z załadunku zeszło" do kolumny „Sprzedano". Pominięty zaniżałby „Zeszło"
+  o cały kanał i wyglądałoby to na towar, który został na półce.
+- **Paczka wchodzi do utargu dnia.** Kafelki na ekranie dnia liczą utarg lokalu,
+  a nie utarg automatów, więc TGG wchodzi do nich tak samo jak sprzedaż z szafki.
+
+**W Too Good To Go nie ma cennika.** Ten sam zestaw idzie w paczce raz za dziesięć złotych,
+raz za trzydzieści — cena zależy od tego, co zostało na wieczór. Dlatego kwota bierze się
+wyłącznie z raportu, kolumna „Wg cennika" dla TGG pokazuje **kreskę**, a kafelki „Wg cennika"
+i „Różnica" liczą **tylko sprzedaż z automatów**: doliczenie paczek po cenie vendingowej
+zrobiłoby z całego kanału jeden wielki „rabat", którego nikt nikomu nie udzielił. Kafelek
+obok nazywa się dziś **Utarg** i mówi o obu źródłach naraz.
+
+**Paczki za 0 zł nie wchodzą.** W raporcie zdarza się druga albo trzecia pozycja zamówienia
+z kwotą zero — zestaw wyszedł, pieniądze nie. Właściciel zdecydował, że takie wiersze
+pomijamy: wpuszczone z zerem zaniżałyby średnią kwotę paczki i podbijały licznik sztuk,
+a cennika, z którego dałoby się je uzupełnić, w tym kanale nie ma.
+
+Nad ekranem Analiz stoi pastylka **wszystko / Automaty / Too Good To Go**, która rządzi
+całym ekranem tak samo jak pasek miesiąca — kafelkami, tabelami, wykresami i raportem.
+Na wykresach TGG dostaje **siódmy kolor z tej samej palety**, co automaty.
+
 ### Zakupy: faktury z KSeF
 
 Ceny składników wpisywało się ręcznie z faktur — raz na kilka miesięcy, przy okazji audytu.
