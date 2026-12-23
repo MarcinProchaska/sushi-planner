@@ -45,7 +45,7 @@ Nigdy nie zapisuj pliku „w ciemno". Jeśli wzorzec nie pasuje dokładnie raz �
 
 | Skrypt | Co sprawdza | Czas |
 |---|---|---|
-| `test-offline.py` | 1699 asercji, Playwright, tryb offline | ~80 s |
+| `test-offline.py` | 1711 asercji, Playwright, tryb offline | ~80 s |
 | `test-serwer.py` | 548–549 asercji, end-to-end trybu serwerowego, wszystkie trasy API | ~70 s |
 | `test-aktualizacji.sh` | pełny cykl samoaktualizacji na prawdziwym repo git | dłużej |
 
@@ -347,11 +347,21 @@ Do iterowania nad jedną rzeczą: `test-offline.py --do NAZWA_SEKCJI` (≈6 s).
   „Nierozpoznane", po czym okno samo puszcza `/api/sprzedaz/dopasuj`: sam alias nie zmienia
   niczego, co widać, więc wyglądałby na nieskuteczny.
 - **Workflow z regułą biznesową leży TAKŻE w repozytorium.** Obok
-  `n8n-platnosci-cu20.json` jest dziś `n8n-sprzedaz-arkusz.json`: rozczytanie pola
-  `summary` z logów automatów to reguła, od której zależy każda złotówka utargu,
-  a n8n nie ma testów. Plik jest przy okazji kopią zapasową — 2.09.2026 workflow
-  w n8n znalazł się PUSTY i trzeba było odtwarzać go z historii. **Po każdej zmianie
-  w n8n wyeksportuj plik na nowo**, inaczej test pilnuje wczorajszej reguły.
+  `n8n-platnosci-cu20.json` są dziś `n8n-sprzedaz-arkusz.json` (rozczytanie pola `summary`
+  z logów automatów) i `n8n-tgg-arkusz.json` (paczki z Too Good To Go) — reguły, od których
+  zależy każda złotówka utargu, a n8n nie ma testów. Plik jest przy okazji kopią zapasową
+  — 2.09.2026 workflow w n8n znalazł się PUSTY i trzeba było odtwarzać go z historii.
+  **Po każdej zmianie w n8n wyeksportuj plik na nowo**, inaczej test pilnuje wczorajszej
+  reguły. Sekcja testu wyciąga z pliku `jsCode` i puszcza go w przeglądarce Playwrighta
+  — ten sam silnik, co w n8n.
+- **Klucz przeciw duplikatom składa się tylko wtedy, gdy nie ma gotowego.** Przy automatach
+  składamy go z serialu, sekundy i szafki, bo nic innego nie ma; przy TGG arkusz podaje
+  `TGTG-0016843-01`, unikalny co do wiersza na 1985 wierszach. Ten sam wzorzec co przy
+  automatach (data + nazwa) skleiłby cztery identyczne paczki z jednej sekundy w jedną
+  i trzy sprzedaże by przepadły. **Zanim ułożysz klucz, sprawdź, czy źródło już go nie ma.**
+- **Reguła biznesowa zostaje po stronie, która ma testy.** Paczki za 0 zł pomija
+  `server.py`, a nie węzeł w n8n, choć tam byłoby o jeden wiersz taniej. Reguła w dwóch
+  miejscach rozjedzie się przy pierwszej zmianie, a połowa bez testów rozjedzie się po cichu.
 - **`truncateData` w odczycie przebiegu n8n KŁAMIE o liczbie pozycji.** Ustawione na 3
   pokazało „3 sprzedaże z jednego automatu" tam, gdzie naprawdę było 81 z sześciu —
   i wyglądało to jak zepsuta pętla, więc zdążyłem zacząć ją przebudowywać. Liczby
