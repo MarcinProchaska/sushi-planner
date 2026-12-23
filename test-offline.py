@@ -5644,6 +5644,200 @@ with sync_playwright() as p:
       delete window.__zapasKol;
       save(); go('dHome'); }"""); odswiez(pg, 300)
 
+    sekcja('TOO GOOD TO GO: SIÓDMY SUSHIMAT')
+    # Paczka z TGG to ten sam zestaw, który stał w szafce — wyszedł inną drogą i za inne
+    # pieniądze. Stąd trzy rzeczy, których pilnuje ta sekcja: wchodzi do utargu, zalicza
+    # się do „zeszło" z załadunku i NIE udaje sprzedaży nierozpoznanej.
+    tgg = pg.evaluate("""() => {
+      window.__zapasTgg = {sets: DB.sets.slice(), layout: DB.vending.layout, loads: DB.loads,
+        week: DB.week, sprz: SPRZ, wyk: SPRZ_WYK, pul: SPRZ_PUL, klucz: SPRZ_PUL_KLUCZ,
+        // Odczyt odporny na BRAK tej zmiennej: na kodzie sprzed zmiany jej nie ma,
+        // a fikstura, która wywraca się na niezdefiniowanej nazwie, zabiera ze sobą
+        // całą sekcję — i nie da się wtedy sprawdzić, ile asercji naprawdę pilnuje.
+        mies: SPRZ_MIES, blad: SPRZ_BLAD, day: DAY,
+        zrodlo: (typeof SPRZ_ZRODLO === 'undefined' ? 'all' : SPRZ_ZRODLO),
+        zal: Object.assign({}, SPRZ_ZAL), zakres: Object.assign({}, SPRZ_ZAKRES),
+        raport: Object.assign({}, SPRZ_RAPORT),
+        on: SRV.on, user: SRV.user, push: SRV.pushNow, pull: SRV.pull};
+      SRV.pushNow = async () => {}; SRV.pull = async () => {};
+      const z = active(DB.sets).slice(0, 2);
+      window.__zapasTgg.ceny = z.map(x => ({zestaw: x, ceny: x.prices}));
+      z.forEach(x => { x.prices = Object.assign({}, x.prices, {vending: 50}); });
+      DB.vending.layout = {1: z[0].id, 2: z[1].id};
+      const zal = nowyZaladunek('Kanały'); DB.loads = [zal]; DB.week = {};
+      DNI.forEach(d => { DB.week[d.k] = zal.id; });
+      const m0 = active(DB.machines)[0].id;
+      const wcz = przesunISO(todayISO(), -1);
+      const sek = g => Math.floor(new Date(wcz + 'T' + g + ':00').getTime() / 1000);
+      SPRZ_WYK = {};
+      // Z automatu: trzy sprzedaże po 50 zł — dokładnie po cenniku.
+      for(let i = 0; i < 3; i++)
+        SPRZ_WYK['a' + i] = {czas: sek('12:0' + i), kwota: 50, maszyna: m0, zestaw: z[0].id,
+                             serial: 'X', szafka: 1};
+      // Z TGG: dwie paczki, wieczorem, bez automatu i bez szafki, za ułamek ceny.
+      SPRZ_WYK['t0'] = {czas: sek('19:30'), kwota: 18, kanal: 'tgg', zestaw: z[0].id};
+      SPRZ_WYK['t1'] = {czas: sek('20:15'), kwota: 12, kanal: 'tgg', zestaw: z[1].id};
+      SPRZ = SPRZ_WYK; SPRZ_PUL = SPRZ_WYK; SPRZ_BLAD = null; SPRZ_PUL_BLAD = null;
+      SPRZ_MIES = wcz.slice(0, 7); SPRZ_ZRODLO = 'all';
+      SPRZ_ZAL = {okno: 7, miara: 'szt'}; SPRZ_ZAKRES.raport = 7;
+      SPRZ_RAPORT.wg = 'aut'; SPRZ_RAPORT.automat = '';
+      DAY = todayISO();
+      const zak = zakresPulpitu(); SPRZ_PUL_KLUCZ = zak.od + '|' + zak.doo;
+      SRV.on = true; SRV.user = {email:'szef@lokal.pl', role:'owner'};
+      save();
+      return {a: z[0].id, b: z[1].id, m0: m0, nazwaA: z[0].name}; }""")
+
+    # `typeof` przed wywołaniem jest tu po coś: na kodzie sprzed tej zmiany funkcji nie
+    # ma, a asercja ma się wywrócić czytelnym NIEPOWODZENIEM, nie wyjątkiem, który
+    # zabiera cały przebieg razem z liczeniem asercji.
+    check('wpis bez pola `kanal` to sprzedaż z automatu, z „tgg" — paczka',
+          pg.evaluate("""() => typeof zrodloWpisu === 'function'
+            && zrodloWpisu({kwota: 1}) === 'aut'
+            && zrodloWpisu({kanal: 'tgg'}) === 'tgg'"""))
+
+    # --- ekran dnia ---
+    pg.evaluate("() => go('dSprzedaz')"); odswiez(pg, 700)
+    dzien = pg.evaluate("""() => {
+      const t = document.querySelector('table[data-tbl="pulDni"]');
+      if(!t) return 'brak tabeli';
+      const glowa = [...t.tHead.rows[0].cells].map(c => c.textContent.trim());
+      const iTgg = glowa.indexOf('TGG');
+      const wiersz = [...t.tBodies[0].rows].find(r =>
+        r.cells[0].textContent.indexOf(dataKrotko(przesunISO(todayISO(), -1))) === 0);
+      // Bez kolumny TGG `iTgg` wynosi -1, a `cells[-1]` jest `undefined` — odczyt
+      // wprost wywracałby sekcję wyjątkiem zamiast zgłosić czytelne niepowodzenie.
+      const kom = i => (wiersz && i >= 0 && wiersz.cells[i])
+                     ? wiersz.cells[i].textContent.trim() : null;
+      return {glowa: glowa, iTgg: iTgg, tgg: kom(iTgg),
+              razem: kom(glowa.length - 1),
+              nieroz: glowa.indexOf('Nieroz.')}; }""")
+    check('ekran dnia ma osobną kolumnę TGG, między automatami a sumą',
+          dzien != 'brak tabeli' and dzien['iTgg'] > 0
+          and dzien['iTgg'] == len(dzien['glowa']) - 2, dzien)
+    check('a paczki stoją w niej, nie w „Nierozpoznanych"',
+          '30' in (dzien['tgg'] or '') and dzien['nieroz'] < 0, dzien)
+    # Utarg dnia to utarg LOKALU: 150 zł z automatu i 30 zł z paczek.
+    check('suma dnia obejmuje oba źródła', '180' in (dzien['razem'] or ''), dzien)
+
+    # --- ekran Analiz: pastylka źródła ---
+    pg.evaluate("() => go('sprzedaz')"); odswiez(pg, 800)
+    kafel = """(z) => { SPRZ_ZRODLO = z; render();
+      return new Promise(r => setTimeout(() => {
+        const t = [...document.querySelectorAll('.tiles .tile')];
+        const po = n => { const k = t.find(x => (x.querySelector('.lab')||{}).textContent === n);
+                          return k ? k.querySelector('.val').textContent.trim() : null; };
+        r({szt: po('Sprzedanych zestawów'), utarg: po('Utarg'),
+           cennik: po('Wg cennika'), roznica: po('Różnica')}); }, 400)); }"""
+    check('pastylka źródła ma trzy pozycje: wszystko, automaty, TGG', pg.evaluate("""() => {
+      const b = [...document.querySelectorAll('[data-zrodlo] button')].map(x => x.dataset.z);
+      return b.join(',') === 'all,aut,tgg'; }"""))
+    wszystko = pg.evaluate(kafel, 'all')
+    automaty = pg.evaluate(kafel, 'aut')
+    tylkoTgg = pg.evaluate(kafel, 'tgg')
+    check('utarg „wszystko" to suma obu źródeł',
+          '180' in (wszystko['utarg'] or '') and wszystko['szt'] == '5', wszystko)
+    check('filtr „Automaty" zostawia sam automat',
+          '150' in (automaty['utarg'] or '') and automaty['szt'] == '3', automaty)
+    check('a filtr „TGG" same paczki',
+          '30' in (tylkoTgg['utarg'] or '') and tylkoTgg['szt'] == '2', tylkoTgg)
+    # W TGG ten sam zestaw idzie raz za dziesięć złotych, raz za trzydzieści — nie ma
+    # cennika, z którym dałoby się go porównać, więc kolumna cennikowa milczy.
+    check('„Wg cennika" liczy tylko automaty, bo w TGG cennika nie ma',
+          '150' in (wszystko['cennik'] or '') and '0,00' in (wszystko['roznica'] or ''),
+          wszystko)
+    check('a przy samym TGG w obu kafelkach stoi kreska',
+          '—' in (tylkoTgg['cennik'] or '') and '—' in (tylkoTgg['roznica'] or ''), tylkoTgg)
+
+    pg.evaluate("() => { SPRZ_ZRODLO = 'all'; render(); }"); odswiez(pg, 500)
+    aut = pg.evaluate("""() => {
+      const t = document.querySelector('table[data-tbl="sprzAut"]');
+      const r = [...t.tBodies[0].rows].find(x =>
+        x.cells[0].textContent.indexOf('Too Good To Go') >= 0);
+      return r ? [...r.cells].map(c => c.textContent.trim()) : null; }""")
+    # Paczka nie ma swojej szafki, więc „Załadowano", „Zeszło" i „Wg cennika" zostają
+    # kreskami — zero udawałoby, że coś tam postawiliśmy i nie zeszło.
+    check('w tabeli automatów stoi wiersz Too Good To Go',
+          aut is not None and aut[1] == '2', aut)
+    check('bez załadunku, procentu i ceny cennikowej',
+          bool(aut) and aut[2] == '—' and aut[3] == '—' and aut[4] == '—', aut)
+    check('za to z kwotą, która naprawdę wpłynęła', bool(aut) and '30,00' in aut[5], aut)
+
+    # --- karta „Z załadunku zeszło" ---
+    zal = pg.evaluate("""([a]) => {
+      const d = zaladunekVsSprzedaz(7);
+      const t = document.querySelector('table[data-tbl="zalAut"]');
+      const wiersz = [...t.tBodies[0].rows].find(x =>
+        x.cells[0].textContent.indexOf('Too Good To Go') >= 0);
+      const stopki = ['zalZest', 'zalAut'].map(n => [...document
+        .querySelector('table[data-tbl="' + n + '"]').tFoot.rows[0].cells]
+        .map(c => c.textContent.trim()).join('|'));
+      return {sprzZestawu: d.zestawy[a].sprzSzt, tgg: d.automaty.tgg,
+              wiersz: wiersz ? [...wiersz.cells].map(c => c.textContent.trim()) : null,
+              stopkiRowne: stopki[0].split('|').slice(1).join('|')
+                         === stopki[1].split('|').slice(1).join('|')}; }""",
+      [tgg['a']])
+    # Zestaw wydany przez TGG fizycznie zszedł z szafki — pominięty zaniżałby „Zeszło"
+    # o cały kanał i wyglądałoby to na towar, który został na półce.
+    check('paczka liczy się do tego, co zeszło z załadunku', zal['sprzZestawu'] == 4, zal)
+    w = zal['wiersz']
+    check('TGG ma w karcie własny wiersz, bez załadunku',
+          bool(w) and w[1] == '—' and w[2] == '2' and w[3] == '—', w)
+    check('a obie stopki dalej liczą to samo', zal['stopkiRowne'] is True, zal)
+
+    # --- raport ---
+    raport = pg.evaluate("""() => {
+      const s = document.getElementById('rapAut');
+      const jest = [...s.options].some(o => o.value === 'tgg');
+      SPRZ_RAPORT.automat = 'tgg'; render();
+      return new Promise(r => setTimeout(() => {
+        const t = document.querySelector('table[data-tbl="sprzRaport"]');
+        const suma = [...t.tBodies[0].rows].reduce((a, w) => a + [...w.cells].slice(1)
+          .reduce((b, c) => b + (parseFloat((c.textContent.split('/')[2] || '0')
+            .replace(',', '.')) || 0), 0), 0);
+        r({jest: jest, wierszy: t.tBodies[0].rows.length, maks: suma}); }, 600)); }""")
+    check('raport ma Too Good To Go na liście obok automatów', raport['jest'] is True, raport)
+    # Dwie paczki, dwa różne zestawy, jeden dzień — więc dwa wiersze po jednej sztuce.
+    check('i liczy w nim tylko paczki', raport['wierszy'] == 2 and raport['maks'] == 2, raport)
+
+    # --- wykresy ---
+    # Wykres rysuje dopiero dni z PEŁNYM oknem, więc sama wczorajsza sprzedaż nie
+    # wystarczy: bez tej dosypki asercja o braku linii TGG przechodziłaby dlatego,
+    # że nie ma żadnej linii.
+    pg.evaluate("""([a, m0]) => {
+      for(let k = 1; k <= 12; k++){
+        const iso = przesunISO(todayISO(), -k);
+        const sek = g => Math.floor(new Date(iso + 'T' + g + ':00').getTime() / 1000);
+        SPRZ_WYK['h' + k] = {czas: sek('12:00'), kwota: 50, maszyna: m0, zestaw: a,
+                             serial: 'X', szafka: 1};
+        SPRZ_WYK['g' + k] = {czas: sek('19:00'), kwota: 18, kanal: 'tgg', zestaw: a};
+      }
+      SPRZ = SPRZ_WYK; }""", [tgg['a'], tgg['m0']])
+    serie = pg.evaluate("""() => {
+      SPRZ_RAPORT.automat = ''; SPRZ_ZAKRES.dzien = 30; render();
+      return new Promise(r => setTimeout(() => {
+        const czytaj = () => [...document.querySelectorAll('#wykDzien text')]
+          .map(t => t.textContent.trim());
+        const zTgg = czytaj().indexOf('TGG') >= 0;
+        SPRZ_ZRODLO = 'aut'; render();
+        setTimeout(() => { const bezTgg = czytaj().indexOf('TGG') < 0;
+                           SPRZ_ZRODLO = 'all'; render();
+                           r({zTgg: zTgg, bezTgg: bezTgg}); }, 600); }, 600)); }""")
+    check('na wykresie TGG jest siódmą serią, a filtr źródła ją zdejmuje',
+          serie['zTgg'] is True and serie['bezTgg'] is True, serie)
+
+    pg.evaluate("""() => {
+      const z = window.__zapasTgg;
+      DB.sets = z.sets; DB.vending.layout = z.layout; DB.loads = z.loads; DB.week = z.week;
+      z.ceny.forEach(o => { o.zestaw.prices = o.ceny; });
+      SPRZ = z.sprz; SPRZ_WYK = z.wyk; SPRZ_PUL = z.pul; SPRZ_PUL_KLUCZ = z.klucz;
+      SPRZ_MIES = z.mies; SPRZ_BLAD = z.blad; SPRZ_ZRODLO = z.zrodlo; DAY = z.day;
+      SPRZ_ZAL = z.zal; SPRZ_ZAKRES = z.zakres; SPRZ_RAPORT = z.raport;
+      SRV.on = z.on; SRV.user = z.user;
+      clearTimeout(SRV.timer); SRV.dirty = false;
+      SRV.pushNow = z.push; SRV.pull = z.pull;
+      delete window.__zapasTgg;
+      save(); go('dHome'); }"""); odswiez(pg, 300)
+
     sekcja('ZAKUPY: PLIKI PACZEK GRUPUJĄ SIĘ PO NAZWIE')
     # Import roku to dwanaście paczek, każda z własnym kluczem — i tak właśnie właściciel
     # wskazał je za pierwszym razem: wszystkie naraz. Pierwsza wersja okna brała pierwszy
@@ -6224,8 +6418,10 @@ with sync_playwright() as p:
               zbiorczy: html.indexOf('Wszystkie zestawy') >= 0,
               liczniki: html.indexOf('×') >= 0,
               lista: html.indexOf('id="rapAut"') >= 0}; }""")
-    check('lista automatów ma wszystkie automaty i pozycję zbiorczą',
-          ui['lista'] and ui['opcji'] == len(pg.evaluate("() => active(DB.machines)")) + 1,
+    # Automaty, pozycja zbiorcza i Too Good To Go — siódmy punkt sprzedaży pyta
+    # o ten sam przekrój, więc stoi na tej samej liście.
+    check('lista automatów ma wszystkie automaty, pozycję zbiorczą i TGG',
+          ui['lista'] and ui['opcji'] == len(pg.evaluate("() => active(DB.machines)")) + 2,
           ui['opcji'])
     # Gdyby wybór automatu nic nie zmieniał, tabela pokazywałaby wszędzie to samo — a to
     # jest dokładnie ta usterka, której po ekranie nie widać.
