@@ -181,10 +181,25 @@ function nutr100(n, naglowek){
     </tbody></table></div>`;
 }
 
-function alergBlock(lista){
-  return (lista && lista.length)
+function alergBlock(lista, nazwa){
+  const blok = (lista && lista.length)
     ? `<div class="kv" style="margin-top:8px"><span>Alergeny</span><b>${lista.map(a=>esc(ALERG_NAME[a]||a)).join(', ')}</b></div>`
     : '<div class="hint" style="margin-top:8px">Brak zadeklarowanych alergenów.</div>';
+  /* Ostrzeżenie o przeoczeniu stoi TAM, GDZIE SIĘ GO POPRAWIA. Lista alergenów zestawu
+     wygląda normalnie także wtedy, gdy czegoś w niej brakuje — jedynym miejscem, w którym
+     brak widać, jest składnik, od którego się zaczyna. */
+  const brak = (typeof alergZNazwy === 'function') ? alergZNazwy(nazwa, lista) : [];
+  return blok + (brak.length ? `<div class="alert warn" style="margin-top:8px">
+    <div class="ic">!</div><div class="txt">Nazwa mówi o alergenie, którego tu nie ma:
+    <b>${brak.map(a=>esc(ALERG_NAME[a] || a)).join(', ')}</b>. Jeśli produkt go nie zawiera,
+    zostaw tak jak jest — alergen zestawu bierze się wyłącznie z tej listy.</div></div>` : '');
+}
+
+/** Znacznik przy nazwie składnika, którego nazwa mówi o niezaznaczonym alergenie. */
+function alergZnak(g){
+  const brak = (typeof alergZNazwy === 'function') ? alergZNazwy(g.name, g.alerg) : [];
+  return brak.length ? ` <span class="tag crit" title="Nazwa mówi o alergenie, którego nie ma na liście: ${
+    esc(brak.map(a=>ALERG_NAME[a] || a).join(', '))}">alergen?</span>` : '';
 }
 
 /** punkty do wykresu historii ceny jednostkowej danego składnika */
@@ -233,7 +248,7 @@ function vIng(){
   const rows=list.map(g=>{
     const uc=CALC.ingUnitCost(g.id), used=CALC.usedBy(g.id).length;
     return `<tr data-pick-ing="${g.id}" style="cursor:pointer" class="${SEL.ing===g.id?'sel':''} ${g.archived?'arch':''}">
-      <td><b>${esc(g.name)}</b>${g.archived?' <span class="tag">archiwum</span>':''}</td>
+      <td><b>${esc(g.name)}</b>${g.archived?' <span class="tag">archiwum</span>':''}${alergZnak(g)}</td>
       <td><span class="tag">${esc(g.cat)}</span></td>
       <td class="r num">${g.packQty!=null?num(g.packQty,g.packQty%1?2:0):'—'}</td>
       <td>${esc(g.unit)}</td>
@@ -246,7 +261,8 @@ function vIng(){
   const cards=list.map(g=>{
     const uc=CALC.ingUnitCost(g.id), used=CALC.usedBy(g.id).length;
     return `<div class="card tcard ${SEL.ing===g.id?'sel':''} ${g.archived?'arch':''}" data-pick-ing="${g.id}">
-      <div class="th"><h3>${esc(g.name)}${g.archived?' <span class="tag">archiwum</span>':''}</h3>
+      <div class="th"><h3>${esc(g.name)}${g.archived?' <span class="tag">archiwum</span>':''}${
+        alergZnak(g)}</h3>
         <span class="tag">${esc(g.cat)}</span></div>
       <div class="hint" style="margin:0 0 8px">${g.packQty!=null?num(g.packQty,g.packQty%1?2:0)+' '+esc(g.unit)+' w opakowaniu':'brak opakowania'}</div>
       <div class="kv"><span>Cena opakowania</span><b>${g.packPrice!=null?zl(g.packPrice):'<span class="tag crit">brak</span>'}</b></div>
@@ -280,7 +296,7 @@ function vIng(){
           ${kv(`Waga 1 ${esc(sel.unit)}`, gr==null?'nie podano':num(gr,gr%1?2:0)+' g',
                gr==null?'mut':'')}
           ${gr ? kv('Cena za 1 kg', uc!=null?zl(uc*1000/gr):'—') : ''}`},
-        {t:'Wartości odżywcze', html: nutr100(sel.nutr) + alergBlock(sel.alerg)},
+        {t:'Wartości odżywcze', html: nutr100(sel.nutr) + alergBlock(sel.alerg, sel.name)},
         {t:'Historia ceny', html: (pts.length>1
             ? `<div id="chIngHist">${lineChart(pts, 320, 150)}</div>`
             : '<div class="hint">Brak zapisanych zmian ceny. Pierwszy wpis pojawi się, gdy zmienisz cenę opakowania.</div>')
