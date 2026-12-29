@@ -3223,6 +3223,32 @@ Składniki liczone w sztukach (nori w arkuszach, krewetki, saszetki) potrzebują
 **waga 1 jednostki** — bez niego nie ma z czego policzyć wartości na 100 g. Opakowania
 mają tam 0, żeby tacka nie powiększała masy porcji.
 
+#### Przeoczony alergen (1.128.0)
+
+Dziedziczenie przenosi tylko to, co ktoś zaznaczył. **„Olej Sezamowy" stał w bazie
+z pustą listą alergenów** — siedzi w półprodukcie „Łosoś Pieczony", ten w rolkach Yaki,
+a więc sezamu nie było w żadnym zestawie Yaki. Rachunek działał poprawnie; na początku
+ścieżki nie było czego przenosić, i **nic nie krzyknęło**, bo lista alergenów zestawu
+wyglądała normalnie.
+
+Dlatego składnik, **którego nazwa mówi o alergenie nieobecnym na jego liście**, dostaje
+znacznik `alergen?` na liście Składników i ostrzeżenie w swoim panelu — tam, gdzie się
+to poprawia. Wzorce (`ALERG_SLOWA`) są celowo wąskie: ostrzeżenie mylące się co drugi
+raz przestaje być czytane, więc nie ma wśród nich „majonezu" (bywa wegański) ani „wina",
+a „krewetka" wskazuje skorupiaki, nie ryby. Sos sojowy wskazuje **soję i gluten** —
+klasyczny warzy się z pszenicą; przy tamari zostawia się listę bez zmian.
+
+#### Półprodukt z jednym brakiem (1.128.0)
+
+Półprodukt, któremu brakowało tabeli **jednego** składnika, wypadał z wartości odżywczych
+**w całości** — a z nim cały łosoś z zestawów Yaki: KONA YAKI pokazywało 509 kcal przy
+570 kcal zestawu KONA SAKE o tej samej masie. Ostrzeżenie mówiło tylko „wartości poniżej
+są zaniżone", nie że zgubiony został składnik główny.
+
+Dziś półprodukt wchodzi **tym, co da się policzyć**, a braki idą do ostrzeżenia **pod
+nazwami składników**, nie półproduktu — to one wymagają uzupełnienia. Zero w miejscu
+znanej części jest gorsze niż liczba z przypisem.
+
 ### Odpad w półprodukcie
 
 Każdy składnik receptury półproduktu ma **dwie ilości**: tę, która trafia do produktu,
@@ -3433,7 +3459,7 @@ w `rysuj()`. Test na to jest w sekcji **GRAFIK: PORZĄDKI I ODPORNOŚĆ**.
 
 ```bash
 pip install playwright && playwright install chromium
-python3 test-offline.py        # 1731 asercji — silnik, widoki, wydruki, grafik, język wizualny  (~80 s)
+python3 test-offline.py        # 1743 asercje — silnik, widoki, wydruki, grafik, język wizualny  (~80 s)
 python3 test-serwer.py         # 552 asercje — logowanie, poziomy uprawnień, konflikty, PDF, zapisy  (~70 s)
 bash    test-aktualizacji.sh   #  28 asercji — pełny cykl aktualizacji i wycofania
 ```
