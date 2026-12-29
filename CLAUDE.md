@@ -45,7 +45,7 @@ Nigdy nie zapisuj pliku „w ciemno". Jeśli wzorzec nie pasuje dokładnie raz �
 
 | Skrypt | Co sprawdza | Czas |
 |---|---|---|
-| `test-offline.py` | 1731 asercji, Playwright, tryb offline | ~85 s |
+| `test-offline.py` | 1743 asercje, Playwright, tryb offline | ~85 s |
 | `test-serwer.py` | 551–552 asercje, end-to-end trybu serwerowego, wszystkie trasy API | ~70 s |
 | `test-aktualizacji.sh` | pełny cykl samoaktualizacji na prawdziwym repo git | dłużej |
 
@@ -360,6 +360,27 @@ Do iterowania nad jedną rzeczą: `test-offline.py --do NAZWA_SEKCJI` (≈6 s).
   za 8,72 zł procent dałby 2,12 zł. Reguła odczytana z dwóch faktur trafia w każdą pozycję
   co do grosza; stawki stoją przy ZESTAWIE, bo opakowanie różni się między nimi (1–4 zł).
   Brak stawki daje `null`, nie zero: zero znaczyłoby „TGTG nic nie pobrał".
+- **Dziedziczenie alergenów przenosi tylko to, co ktoś zaznaczył.** „Olej Sezamowy" stał
+  z pustą listą w półprodukcie „Łosoś Pieczony", więc żaden zestaw Yaki nie miał sezamu —
+  a lista alergenów zestawu wyglądała normalnie, bo brakujący alergen nie zostawia dziury,
+  tylko krótszą listę. Dlatego `ALERG_SLOWA` + `alergZNazwy()`: składnik, którego NAZWA
+  mówi o alergenie spoza jego listy, dostaje znacznik na liście i ostrzeżenie w panelu.
+  Wzorce muszą być WĄSKIE — ostrzeżenie mylące się co drugi raz przestaje być czytane
+  (stąd brak „majonezu" i „wina", a „krewetka" wskazuje skorupiaki, nie ryby).
+- **Półprodukt z jednym brakiem wypadał z wartości odżywczych w CAŁOŚCI.** `prepNutr`
+  oddawał `ok:false`, a `nutrOf` brało wtedy `null` — zestawy Yaki traciły cały łosoś
+  (509 kcal zamiast ~700) przy ostrzeżeniu mówiącym tylko „wartości są zaniżone". Dziś
+  `prepNutr` oddaje też `any` (czy cokolwiek się policzyło), półprodukt wchodzi częściowo,
+  a braki płyną w górę **pod nazwami składników**, bo to one wymagają uzupełnienia.
+  Zero w miejscu znanej części jest gorsze niż liczba z przypisem.
+- **`go('widok')` bez id ZERUJE wybór** (`SEL[klucz] = id || null`). Asercja ustawiała
+  `SEL.ing` przed `go('ing')` i panel zostawał pusty — wyglądało to na brak ostrzeżenia
+  w kodzie, a było błędem testu. Wybór podaje się przez `go('ing', id)`.
+- **Asercja o wyglądzie mierzy też `:hover`.** Playwright zostawia kursor tam, gdzie
+  ostatnio kliknął, a pastylka wolnego miejsca ma w `:hover` ciemniejszą ramkę — porównanie
+  jej ze świeżo utworzonym elementem wywracało się TYLKO w pełnym przebiegu i wyglądało
+  na regresję CSS. Przed pomiarem stylu: `pg.mouse.move(2, 2)` i **czekanie na koniec
+  przejścia** (odczyt po 80 ms łapie kolor w połowie animacji).
 - **Kafelek „Sprzedaż" na Pulpicie to SAM utarg automatów** (decyzja właściciela,
   12.2026) — `sumySprzedazyPulpit(true)`. Ekran dnia i Analizy liczą oba kanały. Kafelek
   był tak podpisany od zawsze, a od 1.125 liczył też paczki; rozjazd podpisu z liczbą
