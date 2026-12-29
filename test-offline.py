@@ -3031,14 +3031,24 @@ with sync_playwright() as p:
             const [iso, zid] = document.querySelector(sel)
               .dataset.grafWolne.split('|');
             return iso === GRAF.dzien && zid === 'zm-lista'; }""", PAST))
-    check('i wygląda dokładnie tak, jak u kogoś bez prawa obsadzania', pg.evaluate("""(sel) => {
+    # Playwright zostawia kursor tam, gdzie ostatnio kliknął — a pastylka klikalna ma
+    # `:hover` z ciemniejszą ramką (`--ink-2` zamiast `--axis`). Asercja o wyglądzie
+    # mierzyła więc stan najechania i wywracała się wyłącznie w pełnym przebiegu,
+    # bo w izolacji mysz stoi gdzie indziej. Przed pomiarem odsuwamy kursor.
+    # Czekamy też na koniec przejścia: odczyt zaraz po odsunięciu kursora łapie kolor
+    # w połowie animacji (191,187,179 zamiast 198,194,186) i wygląda jak prawdziwa różnica.
+    pg.mouse.move(2, 2); pg.wait_for_timeout(450)
+    _wyg = pg.evaluate("""(sel) => {
       const a = document.querySelector(sel);
       const w = document.createElement('span');
       w.className = 'osbtn wolne'; a.parentElement.appendChild(w);
       const t = e => getComputedStyle(e);
-      const rowne = t(a).backgroundColor === t(w).backgroundColor
-                    && t(a).boxShadow === t(w).boxShadow;
-      w.remove(); return rowne; }""", PAST))
+      const r = {bgA: t(a).backgroundColor, bgW: t(w).backgroundColor,
+                 shA: t(a).boxShadow, shW: t(w).boxShadow, klasy: a.className,
+                 szer: window.innerWidth, motyw: document.documentElement.dataset.theme || ''};
+      w.remove(); return r; }""", PAST)
+    check('i wygląda dokładnie tak, jak u kogoś bez prawa obsadzania',
+          _wyg['bgA'] == _wyg['bgW'] and _wyg['shA'] == _wyg['shW'], _wyg)
 
     pg.click(PAST + ' >> nth=0'); odswiez(pg, 250)
     check('kliknięcie w pastylkę rozwija listę', pg.locator('.lista-os').count() == 1)
@@ -8133,6 +8143,99 @@ with sync_playwright() as p:
         check(f'Uramaki Łosoś dziedziczy alergen: {al}', al in a, a)
     sa = pg.evaluate("() => CALC.setNutr(CALC.set('zestaw-9')).alerg")
     check('zestaw zbiera alergeny ze wszystkich rolek', 'ryby' in sa and len(sa) >= 3, sa)
+
+    # --- przeoczony alergen: nazwa mówi, lista milczy ---
+    # „Olej Sezamowy" bez zaznaczonego sezamu stał pół roku w półprodukcie „Łosoś
+    # Pieczony", a stamtąd w każdym zestawie Yaki. Rachunek przenosił alergeny
+    # poprawnie — tylko na początku ścieżki nie było czego przenosić, i nic
+    # nie krzyknęło, bo lista alergenów zestawu wyglądała normalnie.
+    nazwy = pg.evaluate("""() => {
+      if(typeof alergZNazwy !== 'function') return 'brak funkcji';
+      return {olej: alergZNazwy('Olej Sezamowy', []),
+              olejOk: alergZNazwy('Olej Sezamowy', ['sezam']),
+              sos: alergZNazwy('Sos Sojowy', []),
+              // Fałszywy alarm co drugi raz znaczy, że ostrzeżenia przestaje się czytać.
+              majonez: alergZNazwy('Majonez Wegański', ['gorczyca', 'soja']),
+              krewetka: alergZNazwy('Krewetka', ['skorupiaki', 'gluten', 'jaja']),
+              ryz: alergZNazwy('Ryż do sushi', []),
+              ogorek: alergZNazwy('Ogórek', [])}; }""")
+    check('nazwa „Olej Sezamowy" bez sezamu na liście to przeoczenie',
+          nazwy != 'brak funkcji' and nazwy['olej'] == ['sezam'], nazwy)
+    check('a z sezamem na liście nie ma już czego zgłaszać',
+          nazwy != 'brak funkcji' and nazwy['olejOk'] == [], nazwy)
+    # Klasyczny sos sojowy warzy się z pszenicą — to dwa alergeny, nie jeden.
+    check('sos sojowy to soja i gluten',
+          nazwy != 'brak funkcji' and sorted(nazwy['sos']) == ['gluten', 'soja'], nazwy)
+    check('wegański majonez i krewetka nie są zgłaszane',
+          nazwy != 'brak funkcji' and nazwy['majonez'] == [] and nazwy['krewetka'] == [],
+          nazwy)
+    check('ryż i ogórek też nie', nazwy != 'brak funkcji'
+          and nazwy['ryz'] == [] and nazwy['ogorek'] == [], nazwy)
+
+    # --- półprodukt z jednym brakiem: liczy się częściowo, braki po nazwach składników ---
+    czesc = pg.evaluate("""() => {
+      const kop = o => JSON.parse(JSON.stringify(o));
+      const baza = kop(CALC.ing('nori'));
+      const zTab = Object.assign(kop(baza), {id: 'test-przyprawa', name: 'Przyprawa testowa',
+        unit: 'g', packQty: 1000, gPerUnit: 1, alerg: [],
+        nutr: {kcal: 100, fat: 0, satfat: 0, carbs: 0, sugars: 0, protein: 0, salt: 0}});
+      // Składnik bez tabeli odżywczej, ale Z alergenem — dokładnie jak olej sezamowy
+      // po poprawieniu danych.
+      const bezTab = Object.assign(kop(baza), {id: 'test-olej', name: 'Olej testowy',
+        unit: 'g', packQty: 1000, gPerUnit: 1, alerg: ['sezam'], nutr: null});
+      DB.ingredients.push(zTab, bezTab);
+      DB.preps.push({id: 'test-marynata', name: 'Marynata testowa', yieldQty: 200,
+        yieldUnit: 'g', gPerUnit: 1, items: [{kind: 'ing', refId: 'test-przyprawa', qty: 100},
+                                             {kind: 'ing', refId: 'test-olej', qty: 100}]});
+      const it = {id: 'test-rolka', name: 'Rolka testowa', cat: '', pieces: 8, comps: [
+        {kind: 'ing', refId: 'test-marynata', qty: 100}], prices: {}, vats: {}};
+      DB.items.push(it);
+      const st = {id: 'test-zestaw', name: 'Zestaw testowy', comps: [],
+        entries: [{itemId: 'test-rolka', pieces: 8}], prices: {}, vats: {}};
+      DB.sets.push(st);
+      const rp = CALC.prepNutr('test-marynata'), rs = CALC.setNutr(st);
+      return {prepKcal: rp.nutr.kcal, prepAny: rp.any === true, prepOk: rp.ok,
+              prepMissing: rp.missing,
+              kcal: rs.nutr.kcal, missing: rs.missing, alerg: rs.alerg}; }""")
+    # 100 g przyprawy po 100 kcal/100 g = 100 kcal na 200 g wydajności = 0,5 kcal/g;
+    # rolka bierze 100 g marynaty, zestaw całą rolkę → 50 kcal.
+    check('półprodukt z jednym brakiem liczy to, co policzalne',
+          czesc['prepAny'] and abs(czesc['prepKcal'] - 0.5) < 1e-9, czesc)
+    check('ale nie udaje kompletnego', czesc['prepOk'] is False, czesc)
+    # Nazwa półproduktu nic nie mówi o tym, co uzupełnić — nazwa składnika mówi wprost.
+    check('braki idą pod nazwą SKŁADNIKA, nie półproduktu',
+          czesc['prepMissing'] == ['Olej testowy']
+          and czesc['missing'] == ['Olej testowy'], czesc)
+    # Wcześniej cały półprodukt wypadał z rachunku: zestaw Yaki tracił łososia i pokazywał
+    # 509 kcal zamiast siedmiuset, przy ostrzeżeniu „wartości są zaniżone".
+    check('zestaw nie gubi przez to całego półproduktu',
+          abs(czesc['kcal'] - 50) < 1e-9, czesc)
+    check('a alergen z tego składnika i tak dochodzi do zestawu',
+          'sezam' in czesc['alerg'], czesc)
+
+    # --- UI: znacznik przy składniku i ostrzeżenie w panelu ---
+    pg.evaluate("""() => {
+      const g = CALC.ing('test-olej');
+      g.name = 'Olej Sezamowy testowy'; g.alerg = [];      // przeoczenie do złapania
+      // `go` ustawia wybór z adresu, więc wołane bez id ZERUJE SEL.ing — panel
+      // zostawał wtedy pusty i asercja wyglądała na błąd ostrzeżenia, nie testu.
+      go('ing', 'test-olej'); render(); }"""); odswiez(pg, 600)
+    ui = pg.evaluate("""() => {
+      const wiersz = document.querySelector('[data-pick-ing="test-olej"]');
+      const panel = document.getElementById('main').textContent;
+      return {tag: wiersz ? wiersz.textContent.indexOf('alergen?') >= 0 : null,
+              panel: panel.indexOf('Nazwa mówi o alergenie') >= 0,
+              nazwaWPanelu: panel.indexOf('Nasiona sezamu') >= 0}; }""")
+    check('na liście składników widać znacznik przeoczenia', ui['tag'] is True, ui)
+    check('a panel składnika nazywa alergen po imieniu',
+          ui['panel'] and ui['nazwaWPanelu'], ui)
+
+    pg.evaluate("""() => {
+      DB.ingredients = DB.ingredients.filter(x => !String(x.id).startsWith('test-'));
+      DB.preps = DB.preps.filter(x => !String(x.id).startsWith('test-'));
+      DB.items = DB.items.filter(x => !String(x.id).startsWith('test-'));
+      DB.sets = DB.sets.filter(x => !String(x.id).startsWith('test-'));
+      SEL.ing = null; save(); go('dHome'); render(); }"""); odswiez(pg, 300)
 
     # --- ZESTAW: skalowanie po kawałkach ---
     sekcja('ODŻYWCZE W ZESTAWIE')
