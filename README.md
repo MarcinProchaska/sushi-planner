@@ -2140,7 +2140,8 @@ systemctl disable --now sushi-planner-update.timer
 
 ## Wydanie nowej wersji
 
-**Na co dzień wydania wysyła Claude**, gitem prosto do gałęzi `main`, po przejściu testów.
+**Na co dzień wydania wysyła Claude**, gitem prosto do gałęzi `main`: po przejściu testów
+i dopiero wtedy, gdy właściciel powie „publikuj”.
 Nie ma paczki zip do rozpakowania ani skryptu do uruchomienia; serwer pobiera zmianę
 najbliższej nocy. Kolejność kroków opisuje [`CLAUDE.md`](CLAUDE.md), rozdział „Wydania".
 

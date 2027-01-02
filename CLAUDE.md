@@ -544,12 +544,12 @@ Numer wersji siedzi w pliku `VERSION` (semver, np. `1.59.0`). Podbij go w tym sa
 co zmiana. Serwer produkcyjny zaciąga `main` sam, timerem systemd ok. 4:30, i **sam wraca
 do poprzedniego commita**, jeśli po restarcie nie odpowiada.
 
-### Publikowanie — Claude wysyła sam, prosto do `main`
+### Publikowanie — Claude wysyła prosto do `main`, ale dopiero na słowo „publikuj”
 
-Decyzja właściciela z 2.01.2027: po przejściu testów Claude robi commit i wypycha go gitem
-prosto do `main` — bez paczki zip, bez skryptu `publikuj.*`, bez pull requesta i bez pytania.
-Co trafi do `main`, trafia najbliższej nocy do działającej aplikacji, więc testy są jedyną
-bramką między zmianą a kuchnią.
+Decyzja właściciela z 2.01.2027: gotową i przetestowaną zmianę Claude wypycha gitem prosto
+do `main` — bez paczki zip, bez skryptu `publikuj.*` i bez pull requesta — **dopiero gdy
+właściciel powie „publikuj”**. Do tego czasu zmiana czeka poza `main`, na gałęzi roboczej.
+Co trafi do `main`, trafia najbliższej nocy do działającej aplikacji.
 
 1. `git fetch origin main` i praca na jego aktualnym stanie.
 2. Zmiana w źródłach → `assemble.py` → `VERSION` → README, jeśli zmiana go dotyczy.
@@ -561,9 +561,11 @@ bramką między zmianą a kuchnią.
    więc przed nim: `ln -s "$PWD" /root/repo`.
 4. Jeden commit z KOMPLETEM plików, ale bez `out_test.*` i `shot-*.png`, które zostawiają testy. Nowy `server.py` obok starego `sushi-planner.html`
    raz już skasował połowę API.
-5. `git push origin HEAD:main`, nigdy z `--force`. Odrzucony push znaczy, że ktoś wysłał coś
+5. Commit na gałąź roboczą i informacja dla właściciela, co jest gotowe. Dalej dopiero
+   po „publikuj”.
+6. `git push origin HEAD:main`, nigdy z `--force`. Odrzucony push znaczy, że ktoś wysłał coś
    w międzyczasie: pobierz, scal, puść testy jeszcze raz.
-6. Wycofanie to `git revert` i zwykły push, nie przepisywanie historii.
+7. Wycofanie to `git revert` i zwykły push, nie przepisywanie historii.
 
 Skrypty `publikuj.*` zostają w repozytorium jako droga zapasowa. Wysyłają wszystko, czym folder
 na dysku różni się od GitHuba, więc **uruchomione ze starego folderu cofną nowsze zmiany**.
