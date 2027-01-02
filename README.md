@@ -2140,6 +2140,16 @@ systemctl disable --now sushi-planner-update.timer
 
 ## Wydanie nowej wersji
 
+**Na co dzień wydania wysyła Claude**, gitem prosto do gałęzi `main`, po przejściu testów.
+Nie ma paczki zip do rozpakowania ani skryptu do uruchomienia; serwer pobiera zmianę
+najbliższej nocy. Kolejność kroków opisuje [`CLAUDE.md`](CLAUDE.md), rozdział „Wydania".
+
+Poniższe sposoby są zapasowe, na wypadek wysyłki z własnego komputera.
+
+> **Uwaga na stary folder.** Skrypty `publikuj.*` wysyłają wszystko, czym folder na dysku
+> różni się od GitHuba, także pliki **starsze**. Przed użyciem pobierz aktualną zawartość
+> repozytorium, inaczej cofniesz nowsze zmiany.
+
 **Bez gita, na Windowsie:** w folderze z plikami leży `publikuj.bat`. Podmieniasz pliki
 w folderze i klikasz go dwukrotnie — porówna zawartość z GitHubem i wyśle tylko to,
 co się różni. Przy pierwszym uruchomieniu poprosi o token GitHuba (fine-grained,

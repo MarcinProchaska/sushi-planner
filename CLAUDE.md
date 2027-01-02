@@ -544,6 +544,31 @@ Numer wersji siedzi w pliku `VERSION` (semver, np. `1.59.0`). Podbij go w tym sa
 co zmiana. Serwer produkcyjny zaciąga `main` sam, timerem systemd ok. 4:30, i **sam wraca
 do poprzedniego commita**, jeśli po restarcie nie odpowiada.
 
+### Publikowanie — Claude wysyła sam, prosto do `main`
+
+Decyzja właściciela z 2.01.2027: po przejściu testów Claude robi commit i wypycha go gitem
+prosto do `main` — bez paczki zip, bez skryptu `publikuj.*`, bez pull requesta i bez pytania.
+Co trafi do `main`, trafia najbliższej nocy do działającej aplikacji, więc testy są jedyną
+bramką między zmianą a kuchnią.
+
+1. `git fetch origin main` i praca na jego aktualnym stanie.
+2. Zmiana w źródłach → `assemble.py` → `VERSION` → README, jeśli zmiana go dotyczy.
+3. `test-offline.py` i `test-serwer.py` do końca, na „WSZYSTKO PRZESZŁO". Zmiana
+   w `server.py`, `install.sh` albo `update.sh` — także `test-aktualizacji.sh`.
+   Świeża maszyna nie ma Playwrighta dla Pythona: `pip install playwright==WERSJA`, gdzie
+   WERSJA to `node -p "require('playwright/package.json').version"` (inna nie znajdzie
+   zainstalowanej przeglądarki). `test-aktualizacji.sh` czyta repozytorium z `/root/repo`,
+   więc przed nim: `ln -s "$PWD" /root/repo`.
+4. Jeden commit z KOMPLETEM plików, ale bez `out_test.*` i `shot-*.png`, które zostawiają testy. Nowy `server.py` obok starego `sushi-planner.html`
+   raz już skasował połowę API.
+5. `git push origin HEAD:main`, nigdy z `--force`. Odrzucony push znaczy, że ktoś wysłał coś
+   w międzyczasie: pobierz, scal, puść testy jeszcze raz.
+6. Wycofanie to `git revert` i zwykły push, nie przepisywanie historii.
+
+Skrypty `publikuj.*` zostają w repozytorium jako droga zapasowa. Wysyłają wszystko, czym folder
+na dysku różni się od GitHuba, więc **uruchomione ze starego folderu cofną nowsze zmiany**.
+W sprawie publikowania ten opis zastępuje punkty 1 i 5 rozdziału 15 w `wytyczne-projektowe.md`.
+
 ## Czego NIE robić bez pytania
 
 - **Nie zmieniaj cen zestawów.** Cennik jest niespójny (rabat od 0% do 32% względem sumy
