@@ -15509,13 +15509,77 @@ function obsluzCu20(){
   });
 }
 
+/* Powiadomienie o załadowanym automacie. Własny stan, a nie `DB` — jak przy CU 2.0. */
+let OGL = null, OGL_PYTANO = false;
+const OGL_STANY = {czeka: 'czeka', wyslane: 'wysłane', blad: 'nie wyszło'};
+
+async function wczytajOgl(){
+  if(OGL_PYTANO) return;
+  OGL_PYTANO = true;
+  try{
+    const r = await fetch('/api/ogloszenia/ustawienia');
+    OGL = r.ok ? await r.json() : null;
+  }catch(e){ OGL = null; }
+}
+
+function kartaOgl(){
+  const o = OGL || {};
+  return `<div class="card" id="kartaOgl"><h2>Ogłoszenie o załadowanym automacie</h2>
+    <div class="hint">Gdy kierowca kliknie „Zatowarowano", aplikacja powiadamia
+      automatyzację, a ta publikuje post. Wysyłka rusza po dwóch minutach — wpis cofnięty
+      w tym czasie nie wychodzi. Każdy automat raz dziennie.</div>
+    ${o.dziala === false && o.blad
+      ? `<div class="alert crit"><div class="ic">!</div><div class="txt">${esc(o.blad)}</div></div>`
+      : o.dziala ? `<div class="alert good"><div class="ic">✓</div><div class="txt">Próba doszła.
+          Nic nie zostało opublikowane.</div></div>` : ''}
+    <label class="f" style="margin-top:10px">Adres webhooka (n8n)</label>
+    <input id="oglUrl" type="text" autocomplete="off" spellcheck="false"
+      value="${esc(o.url || '')}" placeholder="https://…/webhook/…">
+    <label style="display:flex;gap:8px;align-items:center;margin-top:12px">
+      <input type="checkbox" id="oglWl" ${o.wlaczone ? 'checked' : ''} style="width:auto;margin:0">
+      Wysyłaj po kliknięciu kierowcy</label>
+    <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn pri" id="oglZapisz">Zapisz</button>
+      ${o.url ? '<button class="btn" id="oglProba">Wyślij próbę</button>' : ''}
+    </div>
+    ${(o.ostatnie || []).length ? `<div style="margin-top:14px">${o.ostatnie.map(w =>
+      `<div class="kv"><span>${esc(w.automat)}</span><b>${
+        esc(new Date(w.czas*1000).toLocaleString('pl-PL', {day:'numeric', month:'numeric',
+          hour:'2-digit', minute:'2-digit'}))} · ${esc(OGL_STANY[w.stan] || w.stan)}</b></div>${
+        w.blad ? `<div class="small mut">${esc(w.blad)}</div>` : ''}`).join('')}</div>` : ''}
+  </div>`;
+}
+
+function obsluzOgl(){
+  const wyslij = async (b, trasa, cialo) => {
+    b.disabled = true;
+    try{
+      const r = await fetch(trasa, {method: 'POST',
+        headers: {'Content-Type': 'application/json'}, body: JSON.stringify(cialo)});
+      const j = await r.json().catch(() => ({}));
+      if(r.ok){ OGL = j; render(); }
+      else alert(j.error || 'Nie udało się zapisać.');
+    }catch(e){ alert('Brak połączenia z serwerem.'); }
+    b.disabled = false;
+  };
+  const zap = document.getElementById('oglZapisz');
+  if(zap) zap.addEventListener('click', () => wyslij(zap, '/api/ogloszenia/ustawienia',
+    {url: val('oglUrl'), wlaczone: document.getElementById('oglWl').checked}));
+  const pr = document.getElementById('oglProba');
+  if(pr) pr.addEventListener('click', () => wyslij(pr, '/api/ogloszenia/proba', {}));
+}
+
 function vSet(){
   // Karta CU 2.0 rysuje się z tego, co serwer już powiedział; pierwszy raz nie wie
   // nic, więc pyta i przerysowuje. To samo, co robi kafelek zobowiązań.
   if(SRV.on && SRV.user && SRV.user.role === 'owner' && !CU20_PYTANO){
     after('set', async ()=>{ await wczytajCu20(); render(); });
   }
+  if(SRV.on && SRV.user && SRV.user.role === 'owner' && !OGL_PYTANO){
+    after('set', async ()=>{ await wczytajOgl(); render(); });
+  }
   after('set', obsluzCu20);
+  after('set', obsluzOgl);
   after('set',()=>{
     const bytes=new Blob([JSON.stringify(DB)]).size;
     const ph=DB.items.filter(i=>i.photo).length+DB.sets.filter(s=>s.photo).length;
@@ -15818,7 +15882,7 @@ Przydaje się, gdy ktoś inny właśnie coś zmienił, a Ty masz otwartą starsz
       <div class="small mut" style="margin-top:12px">Konta zakładasz w <b>Narzędzia → Użytkownicy</b>.<br>
         Aktualizacje instalują się same raz na dobę; ręcznie: <code>sushi-update</code></div>
     </div>
-    ${SRV.user && SRV.user.role === 'owner' ? kartaCu20() : ''}` : `<div class="card"><h2>Supabase — praca zespołowa</h2>
+    ${SRV.user && SRV.user.role === 'owner' ? kartaCu20() + kartaOgl() : ''}` : `<div class="card"><h2>Supabase — praca zespołowa</h2>
       <div class="hint">Wspólna baza w chmurze, logowanie i role. Konto darmowe wystarczy.</div>
       <ol class="small" style="color:var(--ink-2);padding-left:18px;margin:0 0 12px">
         <li>Załóż projekt na <a class="zew" href="https://supabase.com" target="_blank" rel="noopener">supabase.com</a></li>

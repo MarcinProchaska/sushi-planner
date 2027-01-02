@@ -164,6 +164,23 @@ threading.Thread(target=_cu.serve_forever, daemon=True).start()
 # po http://localhost — klucz do finansów nie ma jeździć otwartym tekstem.
 CU_URL = 'http://localhost:%d/api/v1' % CU_PORT
 
+# --- podstawiony odbiorca ogłoszeń: webhook n8n, który niczego nie publikuje ---
+OGL = {'przyszlo': [], 'kod': 200}
+
+class FakeOgl(BaseHTTPRequestHandler):
+    def do_POST(self):
+        cialo = self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        OGL['przyszlo'].append((self.headers.get('X-Token'), json.loads(cialo)))
+        self.send_response(OGL['kod'])
+        self.send_header('Content-Length', '0')
+        self.end_headers()
+    def log_message(self, *a): pass
+
+OGL_PORT = free_port()
+_ogl = ThreadingHTTPServer(('127.0.0.1', OGL_PORT), FakeOgl)
+threading.Thread(target=_ogl.serve_forever, daemon=True).start()
+OGL_URL = 'http://localhost:%d/webhook/automat' % OGL_PORT
+
 
 # podstawiony skrypt aktualizacji — prawdziwy robi git reset i restart usługi,
 # a sprawdzamy tu wyłącznie to, co robi serwer wokół niego
@@ -183,7 +200,7 @@ os.chmod(FAKE_UPDATE, 0o755)
 
 def start(port):
     env = dict(os.environ, SUSHI_DATA=DATA, SUSHI_GOTENBERG=GOTEN_URL,
-               SUSHI_UPDATE_SH=FAKE_UPDATE)
+               SUSHI_UPDATE_SH=FAKE_UPDATE, SUSHI_OGLOSZENIA_ZWLOKA='0.5')
     p = subprocess.Popen([sys.executable, f'{BASE}/server.py', 'run', '--port', str(port),
                           '--host', '127.0.0.1'], env=env,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -2522,6 +2539,87 @@ try:
               bezKlucza.get('zrodlo') is None
               and bezKlucza['niezaplacone']['ile'] == 7, bezKlucza)
 
+        print('\n== OGŁOSZENIE O ZAŁADOWANYM AUTOMACIE ==')
+        # Skutkiem tej drogi jest publiczny post, którego nie da się cofnąć. Dlatego
+        # najważniejsze asercje mówią o tym, czego NIE wysyłamy.
+        def ogl(trasa, cialo=None, strona=None):
+            return (strona or pg).evaluate("""async ([t, c]) => {
+              const r = await fetch('/api/ogloszenia/' + t, c === null ? {} : {method: 'POST',
+                headers: {'Content-Type': 'application/json'}, body: JSON.stringify(c)});
+              return {kod: r.status, j: await r.json().catch(() => ({}))}; }""", [trasa, cialo])
+
+        def czekaj(warunek, sekund=5):
+            koniec = time.time() + sekund
+            while time.time() < koniec and not warunek():
+                time.sleep(0.1)
+            return warunek()
+
+        m1, m2 = pg.evaluate("() => active(DB.machines).slice(0, 2).map(m => m.id)")
+        automat = lambda m, on, dzien=None: rej(
+            pg, {'rodzaj': 'automat', 'date': dzien or dzis, 'machine': m, 'on': on})
+        stanO = lambda: {w['automat']: w['stan'] for w in ogl('ustawienia')['j']['ostatnie']}
+        automat(m1, False); automat(m2, False)
+
+        automat(m1, True); time.sleep(1)
+        check('bez ustawionego adresu nic nie wychodzi', OGL['przyszlo'] == [], OGL)
+        automat(m1, False)
+        check('włączyć bez adresu się nie da',
+              ogl('ustawienia', {'url': '', 'wlaczone': True})['kod'] == 400)
+        check('adres bez szyfrowania odrzucony',
+              ogl('ustawienia', {'url': 'http://obcy.pl/x', 'wlaczone': True})['kod'] == 400)
+        check('administrator ogłoszeń nie ustawi',
+              ogl('ustawienia', {'url': OGL_URL, 'wlaczone': True}, pgAdm)['kod'] == 403)
+        check('ani nie puści próby', ogl('proba', {}, pgAdm)['kod'] == 403)
+        check('właściciel ustawia adres',
+              ogl('ustawienia', {'url': OGL_URL, 'wlaczone': True})['j'].get('wlaczone') is True)
+
+        pr = ogl('proba', {})
+        check('próba dochodzi i jest oznaczona jako próba',
+              pr['j'].get('dziala') is True and len(OGL['przyszlo']) == 1
+              and OGL['przyszlo'][0][1]['proba'] is True, (pr, OGL))
+        check('wysyłka jest podpisana kluczem dla n8n', OGL['przyszlo'][0][0] == klucz)
+
+        OGL['przyszlo'].clear()
+        automat(m1, True)
+        check('zatowarowanie wychodzi do odbiorcy', czekaj(lambda: len(OGL['przyszlo']) == 1), OGL)
+        tresc = OGL['przyszlo'][0][1] if OGL['przyszlo'] else {}
+        check('i mówi, który automat i którego dnia',
+              tresc.get('proba') is False and tresc.get('data') == dzis
+              and tresc.get('automat', {}).get('id') == m1
+              and bool(tresc.get('automat', {}).get('nazwa')), tresc)
+        # Odbiorca publikuje to w internecie, więc nazwisko kierowcy nie ma po co jechać.
+        check('nie mówi, kto ładował',
+              'osoba' not in json.dumps(tresc) and '@' not in json.dumps(tresc), tresc)
+        check('wysyłka zostaje w rejestrze', czekaj(lambda: 'wyslane' in stanO().values()), stanO())
+        automat(m1, False); automat(m1, True); time.sleep(1.2)
+        check('cofnięcie i ponowne kliknięcie nie daje drugiego posta',
+              len(OGL['przyszlo']) == 1, OGL)
+
+        OGL['przyszlo'].clear()
+        automat(m2, True); automat(m2, False); time.sleep(1.2)
+        check('pomyłka cofnięta od razu nie wychodzi', OGL['przyszlo'] == [], OGL)
+        wczoraj_o = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+        automat(m2, True, wczoraj_o); time.sleep(1.2)
+        check('wpis uzupełniony wstecz nie wychodzi', OGL['przyszlo'] == [], OGL)
+        automat(m2, False, wczoraj_o)
+
+        OGL['kod'] = 404
+        check('klik kierowcy udaje się także wtedy, gdy odbiorca leży',
+              automat(m2, True)['status'] == 200)
+        check('nieudana wysyłka jest widoczna', czekaj(lambda: 'blad' in stanO().values()), stanO())
+        check('po trzech próbach', len(OGL['przyszlo']) == 3, len(OGL['przyszlo']))
+        OGL['kod'] = 200; OGL['przyszlo'].clear()
+        automat(m2, False); automat(m2, True)
+        check('a ponowne kliknięcie ją ponawia', czekaj(lambda: len(OGL['przyszlo']) == 1), OGL)
+
+        pg.evaluate("async () => { await SRV.pull(); OGL_PYTANO = false; go('set'); }")
+        pg.wait_for_timeout(800)
+        check('karta w Ustawieniach pokazuje adres i ostatnie wysyłki',
+              pg.input_value('#oglUrl') == OGL_URL and pg.is_checked('#oglWl')
+              and 'wysłane' in pg.inner_text('#kartaOgl'), pg.inner_text('#kartaOgl'))
+        pg.uncheck('#oglWl'); pg.click('#oglZapisz'); pg.wait_for_timeout(500)
+        check('wyłącznik w karcie naprawdę wyłącza',
+              ogl('ustawienia')['j'].get('wlaczone') is False)
         ctxAdm.close()
 
         print('\n== ZAKUPY Z KSEF ==')
@@ -3404,6 +3502,9 @@ try:
 
         check('/api/health działa', status('/api/health') == 200)
         check('/api/pdf bez ciasteczka = 401', status('/api/pdf', 'POST') == 401)
+        check('/api/ogloszenia/ustawienia bez ciasteczka = 401',
+              status('/api/ogloszenia/ustawienia') == 401
+              and status('/api/ogloszenia/proba', 'POST') == 401)
         check('/api/pdf/zip bez ciasteczka = 401', status('/api/pdf/zip', 'POST') == 401)
         check('/api/update/check bez ciasteczka = 401', status('/api/update/check') == 401)
         check('/api/update/run bez ciasteczka = 401', status('/api/update/run', 'POST') == 401)

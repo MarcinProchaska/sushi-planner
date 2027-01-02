@@ -1875,6 +1875,26 @@ Dzięki temu każda operacja rusza dokładnie jeden wiersz i dwa równoczesne za
 jak się nadpisać. Rejestr trzymamy **400 dni** — rok z okładem, żeby dało się porównać
 miesiąc z tym samym miesiącem rok wcześniej.
 
+#### Ogłoszenie o załadowanym automacie (1.129.0)
+
+Klik „Zatowarowano" u kierowcy może uruchomić post w mediach społecznościowych. Serwer
+wysyła zgłoszenie pod adres z karty **Ogłoszenie o załadowanym automacie** w Ustawieniach
+(widzi ją właściciel), a publikuje n8n: workflow `n8n-automat-zaladowany.json`. Pod ten sam
+adres można podać stronę, jeśli przyjmie taki sam JSON.
+
+Posta nie da się cofnąć, więc aplikacja wysyła ostrożnie:
+
+- **dwie minuty zwłoki** — wpis cofnięty w tym czasie nie wychodzi;
+- **każdy automat raz dziennie** — cofnięcie i ponowne kliknięcie nie daje drugiego posta,
+  a n8n odsiewa powtórki jeszcze raz, po `id`;
+- **tylko dzień bieżący** — wpis uzupełniony wstecz nie jest wiadomością;
+- **bez nazwiska kierowcy** — w zgłoszeniu jest automat, adres, dzień i godzina.
+
+Kierowca nie czeka na wysyłkę i nie widzi jej błędów. Widzi je właściciel: karta pokazuje
+pięć ostatnich wysyłek, a nieudaną (po trzech próbach) ponawia cofnięcie i ponowne
+kliknięcie. „Wyślij próbę" sprawdza połączenie z `proba: true`, przy którym n8n niczego
+nie publikuje. Nagłówek `X-Token` niesie ten sam klucz, którym n8n wysyła sprzedaż.
+
 #### Ekran „Wyjazdy"
 
 W Analizach, miesiąc po miesiącu. Wiersz to dzień, kolumny to obsada I zmiany, wyjazd
@@ -2225,6 +2245,8 @@ przestaje działać, więc `test-serwer.py` sprawdza każdą z osobna:
 | `POST /api/platnosci/status` | `owner`+`admin` | zmiana statusu jednej faktury w CU 2.0 |
 | `GET/POST /api/platnosci/ustawienia` | `owner` | klucz CU 2.0 i id firmy; klucz nigdy nie wraca |
 | `POST /api/platnosci/sprawdz` | `owner` | sprawdzenie połączenia z CU 2.0 |
+| `GET/POST /api/ogloszenia/ustawienia` | `owner` | adres i włącznik ogłoszeń o załadowanym automacie, ostatnie wysyłki |
+| `POST /api/ogloszenia/proba` | `owner` | próbne zgłoszenie, po którym nic się nie publikuje |
 | `GET /api/sprzedaz?ym=RRRR-MM` | `owner`+`admin` | sprzedaż jednego miesiąca |
 | `POST /api/sprzedaz/dopasuj` | `owner`+`admin` | ponowne dopasowanie nierozpoznanych |
 | `GET /api/sprzedaz/eksport` | `owner`+`admin` | wszystkie miesiące w jednym pliku |
@@ -3440,6 +3462,7 @@ publikuj.ps1             Windows: wysyłka na GitHuba bez gita
 publikuj.command         macOS: to samo
 n8n-platnosci-cu20.json  workflow n8n: zobowiązania z CU 2.0 → POST /api/platnosci
 n8n-sprzedaz-arkusz.json workflow n8n: logi automatów z arkusza → POST /api/sprzedaz
+n8n-automat-zaladowany.json  workflow n8n: zatowarowany automat → post w mediach społecznościowych
 n8n-tgg-arkusz.json      workflow n8n: paczki Too Good To Go z arkusza → POST /api/sprzedaz
 test-*.py, test-*.sh     testy (patrz niżej)
 ```
@@ -3470,8 +3493,8 @@ w `rysuj()`. Test na to jest w sekcji **GRAFIK: PORZĄDKI I ODPORNOŚĆ**.
 
 ```bash
 pip install playwright && playwright install chromium
-python3 test-offline.py        # 1743 asercje — silnik, widoki, wydruki, grafik, język wizualny  (~80 s)
-python3 test-serwer.py         # 552 asercje — logowanie, poziomy uprawnień, konflikty, PDF, zapisy  (~70 s)
+python3 test-offline.py        # 1750 asercji — silnik, widoki, wydruki, grafik, język wizualny  (~80 s)
+python3 test-serwer.py         # 574 asercje — logowanie, poziomy uprawnień, konflikty, PDF, zapisy  (~70 s)
 bash    test-aktualizacji.sh   #  28 asercji — pełny cykl aktualizacji i wycofania
 ```
 

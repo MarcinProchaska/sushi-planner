@@ -1,0 +1,326 @@
+{
+  "id": "2xfYtk3BbR4fGztA",
+  "name": "Noto Sushi — ogłoszenie o załadowanym automacie",
+  "description": "Sushi Planner zgłasza zatowarowany automat (webhook), a workflow publikuje post. Węzły publikujące są wyłączone do czasu podłączenia profili.",
+  "settings": {
+    "timezone": "Europe/Warsaw",
+    "executionOrder": "v1",
+    "availableInMCP": true
+  },
+  "nodes": [
+    {
+      "id": "ac639201-c67f-487d-af18-35f66b5532db",
+      "name": "Automat załadowany",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        96
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "noto-automat-zaladowany",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived"
+      },
+      "webhookId": "cfd1f41c-2bc6-46ba-a020-574791407f97",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "SyIXFAHjDHt7B9RK",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "id": "09f48189-fbfc-4ecc-9e47-f449d31d0660",
+      "name": "Pomiń próby",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.4,
+      "position": [
+        224,
+        96
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.body.proba === false && $json.body.zdarzenie === \"automat-zaladowany\" }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "3df7b96e-51c1-44c5-b3ce-f1e7563d7287",
+      "name": "Każdy automat raz dziennie",
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2,
+      "position": [
+        448,
+        96
+      ],
+      "parameters": {
+        "operation": "removeItemsSeenInPreviousExecutions",
+        "logic": "removeItemsWithAlreadySeenKeyValues",
+        "dedupeValue": "={{ $json.body.id }}"
+      }
+    },
+    {
+      "id": "2c5f0ae3-1bd7-41ba-b681-ae07ca50105d",
+      "name": "Treść posta",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        672,
+        96
+      ],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "tekst",
+              "name": "tekst",
+              "type": "string",
+              "value": "={{ \"🍣 Świeże sushi już czeka w automacie!\\n📍 \" + [$json.body.automat.nazwa, $json.body.automat.adres].filter(Boolean).join(\", \") }}"
+            },
+            {
+              "id": "zdjecie",
+              "name": "zdjecie",
+              "type": "string",
+              "value": ""
+            },
+            {
+              "id": "strona",
+              "name": "stronaFacebook",
+              "type": "string",
+              "value": "176443145556179"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "1138a19a-9ae7-481a-ab13-195b58c936aa",
+      "name": "Facebook: opublikuj",
+      "type": "n8n-nodes-base.facebookGraphApi",
+      "typeVersion": 1.1,
+      "position": [
+        896,
+        0
+      ],
+      "parameters": {
+        "httpRequestMethod": "POST",
+        "graphApiVersion": "v25.0",
+        "node": "={{ $json.stronaFacebook }}",
+        "edge": "feed",
+        "options": {
+          "queryParameters": {
+            "parameter": [
+              {
+                "name": "message",
+                "value": "={{ $json.tekst }}"
+              }
+            ]
+          }
+        }
+      },
+      "disabled": true
+    },
+    {
+      "id": "98d27fcb-0353-4065-8047-9d5e00a0492b",
+      "name": "Instagram: znajdź konto",
+      "type": "n8n-nodes-base.facebookGraphApi",
+      "typeVersion": 1.1,
+      "position": [
+        896,
+        192
+      ],
+      "parameters": {
+        "httpRequestMethod": "GET",
+        "graphApiVersion": "v25.0",
+        "node": "={{ $json.stronaFacebook }}",
+        "options": {
+          "fields": {
+            "field": [
+              {
+                "name": "instagram_business_account"
+              }
+            ]
+          }
+        }
+      },
+      "disabled": true
+    },
+    {
+      "id": "ccf7148a-f2cc-4ee2-96df-fef0cf8a2ed6",
+      "name": "Instagram: przygotuj",
+      "type": "n8n-nodes-base.facebookGraphApi",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        192
+      ],
+      "parameters": {
+        "httpRequestMethod": "POST",
+        "graphApiVersion": "v25.0",
+        "node": "={{ $json.instagram_business_account.id }}",
+        "edge": "media",
+        "options": {
+          "queryParameters": {
+            "parameter": [
+              {
+                "name": "image_url",
+                "value": "={{ $('Treść posta').item.json.zdjecie }}"
+              },
+              {
+                "name": "caption",
+                "value": "={{ $('Treść posta').item.json.tekst }}"
+              }
+            ]
+          }
+        }
+      },
+      "disabled": true
+    },
+    {
+      "id": "b02696b1-dc2d-46ba-bcc2-7f46e1046184",
+      "name": "Poczekaj na zdjęcie",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1344,
+        192
+      ],
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 30,
+        "unit": "seconds"
+      },
+      "disabled": true,
+      "webhookId": "f0f70cfd-bfef-450c-8f6c-8f3f7b74c0db"
+    },
+    {
+      "id": "537dc9d8-5bb7-497d-bfcd-c2923ccd9fec",
+      "name": "Instagram: opublikuj",
+      "type": "n8n-nodes-base.facebookGraphApi",
+      "typeVersion": 1.1,
+      "position": [
+        1568,
+        192
+      ],
+      "parameters": {
+        "httpRequestMethod": "POST",
+        "graphApiVersion": "v25.0",
+        "node": "={{ $('Instagram: znajdź konto').item.json.instagram_business_account.id }}",
+        "edge": "media_publish",
+        "options": {
+          "queryParameters": {
+            "parameter": [
+              {
+                "name": "creation_id",
+                "value": "={{ $('Instagram: przygotuj').item.json.id }}"
+              }
+            ]
+          }
+        }
+      },
+      "disabled": true
+    }
+  ],
+  "connections": {
+    "Automat załadowany": {
+      "main": [
+        [
+          {
+            "node": "Pomiń próby",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pomiń próby": {
+      "main": [
+        [
+          {
+            "node": "Każdy automat raz dziennie",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Każdy automat raz dziennie": {
+      "main": [
+        [
+          {
+            "node": "Treść posta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Treść posta": {
+      "main": [
+        [
+          {
+            "node": "Facebook: opublikuj",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Instagram: znajdź konto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Instagram: znajdź konto": {
+      "main": [
+        [
+          {
+            "node": "Instagram: przygotuj",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Instagram: przygotuj": {
+      "main": [
+        [
+          {
+            "node": "Poczekaj na zdjęcie",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Poczekaj na zdjęcie": {
+      "main": [
+        [
+          {
+            "node": "Instagram: opublikuj",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

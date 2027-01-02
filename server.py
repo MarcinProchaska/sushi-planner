@@ -91,6 +91,19 @@ CU20_KOSZYK = ('W KOSZYKU',)
 # to nie jest księga, tylko odpowiedź sprzed chwili.
 _cu20_bufor = {'czas': 0, 'dane': None}
 
+# Powiadomienia o załadowanym automacie: adres webhooka (n8n albo strona) i to, co już
+# poszło. Osobno od bazy, bo post w mediach jest publiczny i nie do cofnięcia — o tym,
+# czy się ukazał, nie może decydować stan, który ktoś właśnie cofnął krzyżykiem.
+OGL_USTAW_F = lambda: os.path.join(DATA_DIR, 'ogloszenia-ustawienia.json')
+OGL_F = lambda: os.path.join(DATA_DIR, 'ogloszenia.json')
+OGL_TIMEOUT = 20
+# Tyle czeka się między kliknięciem kierowcy a wysyłką. Pomyłka cofnięta w tym czasie
+# nie wychodzi na zewnątrz.
+OGL_ZWLOKA = float(os.environ.get('SUSHI_OGLOSZENIA_ZWLOKA', '120'))
+OGL_PROBY = 3
+OGL_HISTORIA = 200                 # kilka automatów dziennie — ponad miesiąc wstecz
+_ogl_lock = threading.Lock()
+
 TOKEN_F = lambda: os.path.join(DATA_DIR, 'token-sprzedaz')
 BACKUP_D = lambda: os.path.join(DATA_DIR, 'backup')
 
@@ -701,6 +714,136 @@ def token_sprzedazy(nowy=False):
         os.chmod(p, 0o600)
     with open(p) as f:
         return f.read().strip()
+
+
+# --------------------------------------------------------------------------
+# powiadomienie o załadowanym automacie
+# --------------------------------------------------------------------------
+def ogl_config():
+    c = read_json(OGL_USTAW_F(), {})
+    return c if isinstance(c, dict) else {}
+
+
+def ogl_wpisy():
+    w = read_json(OGL_F(), {})
+    return w if isinstance(w, dict) else {}
+
+
+def ogl_zapisz(klucz, wpis, pomin=()):
+    """Jeden wiersz rejestru; `None` go usuwa. Najstarsze wypadają.
+
+    Gdy wiersz ma już stan z `pomin`, nic nie zmienia i oddaje False. Sprawdzenie i zapis
+    idą pod jednym zamkiem, bo dwa szybkie kliknięcia dałyby inaczej dwie wysyłki."""
+    with _ogl_lock:
+        w = ogl_wpisy()
+        if w.get(klucz, {}).get('stan') in pomin:
+            return False
+        w.pop(klucz, None)
+        if wpis is not None:
+            w[klucz] = wpis
+        for stary in sorted(w)[:-OGL_HISTORIA]:
+            del w[stary]
+        write_json_atomic(OGL_F(), w)
+    return True
+
+
+def ogl_wyslij(tresc):
+    """Jedno żądanie pod ustawiony adres. Oddaje komunikat błędu albo None.
+
+    Podpisuje je ten sam klucz, którym n8n podpisuje wysyłkę sprzedaży: to ten sam n8n,
+    a drugi klucz byłby tylko drugą rzeczą do przepisania."""
+    url = (ogl_config().get('url') or '').strip()
+    if not url:
+        return 'Nie ustawiono adresu.'
+    req = urllib.request.Request(
+        url, data=json.dumps(tresc, ensure_ascii=False).encode('utf-8'), method='POST')
+    req.add_header('Content-Type', 'application/json')
+    req.add_header('X-Token', token_sprzedazy())
+    try:
+        with urllib.request.urlopen(req, timeout=OGL_TIMEOUT):
+            return None
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return 'Odbiorca nie przyjął klucza (%d).' % e.code
+        if e.code == 404:
+            return 'Pod tym adresem nic nie ma (404) — automatyzacja jest wyłączona albo adres jest inny.'
+        return 'Odbiorca odpowiedział błędem %d.' % e.code
+    except Exception as e:
+        return 'Nie udało się połączyć (%s).' % (getattr(e, 'reason', None) or e)
+
+
+def ogl_zglos(dzien, mid):
+    """Kierowca zatowarował automat: odkłada wysyłkę na `OGL_ZWLOKA` sekund.
+
+    Jeden automat ogłaszamy raz dziennie. Cofnięcie i ponowne kliknięcie nie daje
+    drugiego posta; ponawia się tylko to, co poprzednio nie wyszło."""
+    if not ogl_config().get('wlaczone'):
+        return
+    # Wpis uzupełniony wstecz nie jest wiadomością: automat załadowano wczoraj.
+    if dzien != time.strftime('%Y-%m-%d'):
+        return
+    klucz = klucz_zdarzenia(dzien, 'automat', mid)
+    if ogl_zapisz(klucz, {'stan': 'czeka', 'czas': int(time.time())},
+                  pomin=('czeka', 'wyslane')):
+        ogl_zaplanuj(klucz, dzien, mid)
+
+
+def ogl_zaplanuj(klucz, dzien, mid):
+    t = threading.Timer(OGL_ZWLOKA, ogl_wykonaj, (klucz, dzien, mid))
+    t.daemon = True
+    t.start()
+
+
+def ogl_wykonaj(klucz, dzien, mid):
+    try:
+        blad = None
+        for proba in range(OGL_PROBY):
+            if proba:
+                time.sleep(min(OGL_ZWLOKA, 15) * proba)
+            # Bazę czytamy przy każdej próbie: przez ten czas wpis mógł zostać cofnięty.
+            data = (read_json(DATA_F(), {}) or {}).get('data') or {}
+            zdarzenie = (data.get('zdarzenia') or {}).get(klucz)
+            m = next((x for x in (data.get('machines') or []) if x.get('id') == mid), None)
+            if not zdarzenie or not m or not ogl_config().get('wlaczone'):
+                ogl_zapisz(klucz, None)
+                return
+            # Kto załadował, nie jedzie: odbiorca publikuje to w internecie.
+            blad = ogl_wyslij({
+                'zdarzenie': 'automat-zaladowany', 'proba': False, 'id': klucz,
+                'data': dzien, 'czas': zdarzenie.get('czas'),
+                'automat': {'id': mid, 'nazwa': m.get('name') or '',
+                            'adres': m.get('addr') or ''}})
+            if not blad:
+                break
+        ogl_zapisz(klucz, {'stan': 'blad' if blad else 'wyslane',
+                           'czas': int(time.time()), 'blad': blad})
+    except Exception as e:
+        # Wątek, który umiera po cichu, zostawiłby wpis na zawsze jako „czeka".
+        ogl_zapisz(klucz, {'stan': 'blad', 'czas': int(time.time()), 'blad': str(e)[:200]})
+
+
+def ogl_wznow():
+    """Po starcie serwera: to, co czekało, gdy poprzedni proces kończył pracę."""
+    for klucz, w in ogl_wpisy().items():
+        if w.get('stan') != 'czeka':
+            continue
+        dzien, _, mid = klucz.split('|', 2)
+        if dzien == time.strftime('%Y-%m-%d'):
+            ogl_zaplanuj(klucz, dzien, mid)
+        else:
+            ogl_zapisz(klucz, {'stan': 'blad', 'czas': w.get('czas'),
+                               'blad': 'Serwer był wyłączony.'})
+
+
+def ogl_stan():
+    """To, co widzi karta w Ustawieniach: adres, włącznik i pięć ostatnich wysyłek."""
+    cfg = ogl_config()
+    maszyny = ((read_json(DATA_F(), {}) or {}).get('data') or {}).get('machines') or []
+    nazwy = {m.get('id'): m.get('name') for m in maszyny}
+    wpisy = sorted(ogl_wpisy().items(), key=lambda x: x[1].get('czas') or 0, reverse=True)
+    return {'url': cfg.get('url') or '', 'wlaczone': bool(cfg.get('wlaczone')),
+            'ostatnie': [dict(w, automat=nazwy.get(k.split('|', 2)[2]) or k.split('|', 2)[2])
+                         for k, w in wpisy[:5]]}
 
 
 # --------------------------------------------------------------------------
@@ -1338,6 +1481,17 @@ class Handler(BaseHTTPRequestHandler):
                              'zapisano': cfg.get('zapisano')})
             return
 
+        if path == '/api/ogloszenia/ustawienia':
+            u = self._user()
+            if not u:
+                self._json(401, {'error': 'Zaloguj się.'})
+                return
+            if u['role'] != 'owner':
+                self._json(403, {'error': 'To może ustawić tylko właściciel.'})
+                return
+            self._json(200, ogl_stan())
+            return
+
         if path == '/api/platnosci':
             # Zobowiązania to pieniądze, więc ta sama granica, co przy sprzedaży:
             # „pracownik" i „podgląd" ich nie widzą.
@@ -1916,6 +2070,39 @@ class Handler(BaseHTTPRequestHandler):
                              'blad': blad})
             return
 
+        if path in ('/api/ogloszenia/ustawienia', '/api/ogloszenia/proba'):
+            # Ta karta decyduje, co firma publikuje w internecie, więc — jak klucz
+            # do CU 2.0 — należy do właściciela.
+            u = self._user()
+            if not u:
+                self._json(401, {'error': 'Zaloguj się.'})
+                return
+            if u['role'] != 'owner':
+                self._json(403, {'error': 'To może ustawić tylko właściciel.'})
+                return
+            if path == '/api/ogloszenia/proba':
+                # `proba: true` mówi odbiorcy, żeby niczego nie publikował.
+                blad = ogl_wyslij({'zdarzenie': 'automat-zaladowany', 'proba': True,
+                                   'id': 'proba', 'data': time.strftime('%Y-%m-%d'),
+                                   'czas': int(time.time()),
+                                   'automat': {'id': 'proba', 'nazwa': 'Próba', 'adres': ''}})
+                self._json(200, dict(ogl_stan(), dziala=not blad, blad=blad))
+                return
+            b = self._body()
+            if not isinstance(b, dict):
+                self._json(400, {'error': 'Błędne dane.'})
+                return
+            url = str(b.get('url') or '').strip()[:500]
+            if url and not url.startswith('https://') and not url.startswith('http://localhost'):
+                self._json(400, {'error': 'Adres musi zaczynać się od https://.'})
+                return
+            if b.get('wlaczone') and not url:
+                self._json(400, {'error': 'Podaj adres, pod który mają iść powiadomienia.'})
+                return
+            write_secret_json(OGL_USTAW_F(), {'url': url, 'wlaczone': bool(b.get('wlaczone'))})
+            self._json(200, ogl_stan())
+            return
+
         if path == '/api/platnosci/sprawdz':
             u = self._user()
             if not u:
@@ -2022,6 +2209,12 @@ class Handler(BaseHTTPRequestHandler):
                 nowy = {'rev': st.get('rev', 0) + 1, 'data': st['data'],
                         'updatedAt': int(time.time()), 'updatedBy': u['email']}
                 write_json_atomic(DATA_F(), nowy)
+            # Dopiero po zapisie i poza zamkiem: kierowca nie czeka na cudzy serwer.
+            if b.get('rodzaj') == 'automat' and b.get('on'):
+                try:
+                    ogl_zglos(str(b.get('date')), str(b.get('machine')))
+                except Exception as e:
+                    print('Ogłoszenie o automacie nie ruszyło: %s' % e, file=sys.stderr)
             self._json(200, {'rev': nowy['rev'],
                              'zdarzenia': nowy['data'].get('zdarzenia', {}),
                              'staff': nowy['data'].get('staff', [])})
@@ -3448,6 +3641,7 @@ def cmd_run(a):
     else:
         srv = ThreadingHTTPServer((a.host, a.port), Handler)
     srv.daemon_threads = True
+    ogl_wznow()
     print('Sushi Planner słucha na http://%s:%d  (dane: %s)' % (a.host, a.port, DATA_DIR))
     try:
         srv.serve_forever()

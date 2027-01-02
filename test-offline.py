@@ -5282,6 +5282,34 @@ with sync_playwright() as p:
           and 'nie rozczytano' in zle[0]['powod'], zle)
     check('i nic poza tym nie wyszło', len(ok) == 8, len(ok))
 
+    sekcja('OGŁOSZENIE O AUTOMACIE: WORKFLOW n8n')
+    # Ten workflow kończy się publicznym postem, więc pilnujemy dwóch sit przed nim:
+    # próba z Ustawień nie przechodzi dalej, a powtórkę rozpoznaje się po `id`.
+    wfO = json.load(open(os.path.join(KAT, 'n8n-automat-zaladowany.json'), encoding='utf-8'))
+    wezlyO = {w['name']: w for w in wfO['nodes']}
+    wyrazenie = lambda w, cialo: pg.evaluate(
+        "([w, body]) => new Function('$json', 'return ' + w.slice(3, -2))({body})", [w, cialo])
+    zgl = {'zdarzenie': 'automat-zaladowany', 'proba': False, 'id': 'x',
+           'automat': {'id': 'm', 'nazwa': 'Zabierzów, Biedronka', 'adres': ''}}
+    sito = wezlyO['Pomiń próby']['parameters']['conditions']['conditions'][0]['leftValue']
+    check('załadowany automat przechodzi', wyrazenie(sito, zgl) is True)
+    check('próba z Ustawień odpada', wyrazenie(sito, dict(zgl, proba=True)) is False)
+    check('zgłoszenie bez znacznika próby też', wyrazenie(
+        sito, {k: v for k, v in zgl.items() if k != 'proba'}) is False)
+    check('powtórkę rozpoznaje się po id zgłoszenia',
+          wezlyO['Każdy automat raz dziennie']['parameters']['dedupeValue']
+          == '={{ $json.body.id }}')
+    check('adres przyjmuje tylko podpisane zgłoszenia',
+          wezlyO['Automat załadowany']['parameters']['authentication'] == 'headerAuth')
+    tekstO = wezlyO['Treść posta']['parameters']['assignments']['assignments'][0]['value']
+    check('post nazywa automat, a pusty adres nie zostawia przecinka',
+          wyrazenie(tekstO, zgl).endswith('Zabierzów, Biedronka'), wyrazenie(tekstO, zgl))
+    check('sita stoją przed każdym węzłem, który publikuje', all(
+        [x['node'] for x in wfO['connections'][a]['main'][0]] == [b] for a, b in (
+            ('Automat załadowany', 'Pomiń próby'),
+            ('Pomiń próby', 'Każdy automat raz dziennie'),
+            ('Każdy automat raz dziennie', 'Treść posta'))))
+
     sekcja('SPRZEDAŻ Z TGG: ROZCZYTANIE W n8n')
     # Paczki z Too Good To Go czyta drugi workflow — `n8n-tgg-arkusz.json`. Reguła, która
     # z wiersza arkusza robi sprzedaż, znowu jest JavaScriptem poza aplikacją i poza
@@ -5990,6 +6018,7 @@ with sync_playwright() as p:
          to błędem w konsoli, który wypada dopiero w sekcji BŁĘDÓW na końcu suity, czyli
          jak najdalej od przyczyny. Podnosząc `SRV.on`, uciszamy sąsiadów. */
       window.__zapasProw.cu20 = CU20_PYTANO; CU20_PYTANO = true;
+      window.__zapasProw.ogl = OGL_PYTANO; OGL_PYTANO = true;
       const z = active(DB.sets).slice(0, 3);
       window.__zapasProw.stawki = z.map(x => ({zestaw: x, opak: x.tggOpak,
         proc: (typeof x.tggProwizja === 'undefined' ? null : x.tggProwizja),
@@ -6116,7 +6145,7 @@ with sync_playwright() as p:
       SRV.on = z.on; SRV.user = z.user;
       clearTimeout(SRV.timer); SRV.dirty = false;
       SRV.pushNow = z.push; SRV.pull = z.pull;
-      CU20_PYTANO = z.cu20;
+      CU20_PYTANO = z.cu20; OGL_PYTANO = z.ogl;
       delete window.__zapasProw;
       save(); go('dHome'); }"""); odswiez(pg, 300)
 
