@@ -929,6 +929,61 @@ try:
         check('a zdarzenia lądują w bazie na dysku',
               (dzis + '|automat|' + maszyna) in json.load(
                   open(f'{DATA}/data.json', encoding='utf-8'))['data']['zdarzenia'])
+
+        # --- klik bez zasięgu ---
+        # Zostaje w telefonie i dochodzi później, ale z godziną KLIKNIĘCIA.
+        m_of = pg.evaluate("() => active(DB.machines)[1].id")
+        k_of = dzis + '|automat|' + m_of
+        klik = lambda on: pgA.evaluate(
+            "([m, on]) => zapiszZdarzenie(todayISO(), 'automat', m, on)", [m_of, on])
+        pasek = lambda: pgA.evaluate("m => paskZdarzenia(todayISO(), 'automat', m)", m_of)
+        naDysku = lambda: json.load(open(f'{DATA}/data.json', encoding='utf-8'))[
+            'data']['zdarzenia'].get(k_of)
+        def doczekaj(warunek, sekund=5):
+            koniec = time.time() + sekund
+            while time.time() < koniec and not warunek():
+                pgA.wait_for_timeout(100)
+            return bool(warunek())
+        ctxA.set_offline(True)
+        klik(True)
+        check('klik bez zasięgu zostaje przy automacie i mówi, że czeka',
+              'czeka na zasięg' in pasek() and naDysku() is None, pasek())
+        pgA.evaluate("() => ponowKolejke()"); pgA.wait_for_timeout(300)
+        check('nieudane ponowienie go nie gubi', len(pgA.evaluate("() => kolejka()")) == 1)
+        # Kliknięcie sprzed godziny: cofamy chwilę kliknięcia, a nie zegar.
+        pgA.evaluate("""() => { const l = kolejka(); l[0].kiedy -= 3600e3; zapiszKolejke(l); }""")
+        ctxA.set_offline(False)
+        check('po powrocie zasięgu wysyła się samo', doczekaj(naDysku), naDysku())
+        w_of = naDysku() or {}
+        check('z godziną kliknięcia, a nie dojścia',
+              abs(w_of.get('czas', 0) - (time.time() - 3600)) < 60, w_of)
+        check('i ze śladem, że doszło później',
+              abs(w_of.get('doslano', 0) - time.time()) < 60, w_of)
+        check('a kolejka w telefonie jest pusta', pgA.evaluate("() => kolejka()") == [])
+        check('pasek nie mówi już, że czeka', 'czeka' not in pasek(), pasek())
+        klik(False)
+        check('zwykłe cofnięcie idzie od razu', naDysku() is None, naDysku())
+        ctxA.set_offline(True); klik(True); klik(False)
+        check('klik cofnięty bez zasięgu znika z ekranu', 'Zatowarowano</button>' in pasek(), pasek())
+        ctxA.set_offline(False)
+        check('i na serwerze nic po nim nie zostaje',
+              doczekaj(lambda: pgA.evaluate("() => kolejka()") == []) and naDysku() is None,
+              naDysku())
+        pgA.evaluate("""m => zapiszKolejke([{id: 'x', kto: 'inny@lokal.pl', rodzaj: 'automat',
+          date: todayISO(), machine: m, on: true, kiedy: Date.now(), proby: 0}])""", m_of)
+        pgA.evaluate("() => wyslijKolejke()")
+        check('klik z innego konta na tym samym telefonie nie wychodzi',
+              naDysku() is None and len(pgA.evaluate("() => kolejka()")) == 1, naDysku())
+        pgA.evaluate("() => zapiszKolejke([])")
+        check('kliknięcie z przyszłości dostaje godzinę serwera',
+              abs((rej(pgA, {'rodzaj': 'automat', 'date': dzis, 'machine': m_of, 'on': True,
+                             'sekTemu': -5000}).get('zdarzenia', {}).get(k_of) or {}).get('czas', 0)
+                  - time.time()) < 60)
+        rej(pgA, {'rodzaj': 'automat', 'date': dzis, 'machine': m_of, 'on': False})
+        check('starsze niż tydzień odrzucone',
+              rej(pgA, {'rodzaj': 'automat', 'date': dzis, 'machine': m_of, 'on': True,
+                        'sekTemu': 8 * 86400})['status'] == 400)
+        check('świeży wpis nie ma śladu opóźnienia', 'doslano' not in wpis_w, wpis_w)
         # Pracownik dostaje bazę bez cen — ale rejestr wyjazdów pieniędzy nie zawiera,
         # więc ma go widzieć w całości.
         dane2 = pgA.evaluate("async () => await (await fetch('/api/data')).json()")

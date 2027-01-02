@@ -1856,12 +1856,19 @@ jednej rzeczy — osobie w grafiku. Poza kalendarzem człowiek jest napisem. Odw
 w kolumnie „I zmiana" na ekranie Wyjazdów: tam pokazujemy obsadę zmiany, czyli grafik,
 więc plakietka należy się wprost.
 
-#### Czas stempluje serwer
+#### Godzina kliknięcia, także bez zasięgu (1.130.0)
 
-`POST /api/zdarzenie` bierze czas z **zegara serwera**, a tożsamość z ciasteczka. Telefon
-ze źle ustawionym zegarem albo w innej strefie czasowej zatrułby zapis, który ma być dowodem
-na to, o której samochód naprawdę wyjechał. Podanie własnego czasu w żądaniu nie robi nic —
-test tego pilnuje.
+Kliknięcie trafia najpierw do pamięci telefonu, a potem na serwer. Bez zasięgu przy wpisie
+stoi „czeka na zasięg", a aplikacja ponawia sama: gdy sieć wróci, po powrocie do aplikacji
+i co pół minuty. Zamknięcie aplikacji niczego nie kasuje — wpis wyjdzie przy następnym
+otwarciu. Bez zasięgu nie da się jej jednak otworzyć od zera, bo stronę daje serwer.
+
+Telefon nie podaje godziny, tylko **ile sekund temu** kliknięto (`sekTemu`), a odejmuje
+serwer od własnego zegara. Źle ustawiony telefon albo inna strefa nie psuje więc zapisu,
+który ma być dowodem na to, o której samochód naprawdę wyjechał; pole `czas` w żądaniu nie
+robi nic. Wpis, który szedł dłużej niż minutę, niesie `doslano`, a ekran Wyjazdy pokazuje to
+w dymku. Po tygodniu czekania serwer wpisu już nie przyjmie. Tożsamość bierze się
+z ciasteczka, a kliknięcia z jednego konta nie wychodzą z innego.
 
 To osobna, wąska trasa z tego samego powodu co `POST /api/shift`: rejestruje **pracownik**,
 a jego konto celowo nie zapisuje bazy przez `PUT /api/data`. Konto `viewer` dostaje `403`.
@@ -3499,7 +3506,7 @@ w `rysuj()`. Test na to jest w sekcji **GRAFIK: PORZĄDKI I ODPORNOŚĆ**.
 ```bash
 pip install playwright && playwright install chromium
 python3 test-offline.py        # 1755 asercji — silnik, widoki, wydruki, grafik, język wizualny  (~80 s)
-python3 test-serwer.py         # 578 asercji — logowanie, poziomy uprawnień, konflikty, PDF, zapisy  (~70 s)
+python3 test-serwer.py         # 592 asercje — logowanie, poziomy uprawnień, konflikty, PDF, zapisy  (~70 s)
 bash    test-aktualizacji.sh   #  28 asercji — pełny cykl aktualizacji i wycofania
 ```
 

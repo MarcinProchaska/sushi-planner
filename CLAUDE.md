@@ -46,7 +46,7 @@ Nigdy nie zapisuj pliku „w ciemno". Jeśli wzorzec nie pasuje dokładnie raz �
 | Skrypt | Co sprawdza | Czas |
 |---|---|---|
 | `test-offline.py` | 1755 asercji, Playwright, tryb offline | ~85 s |
-| `test-serwer.py` | 578–579 asercji, end-to-end trybu serwerowego, wszystkie trasy API | ~70 s |
+| `test-serwer.py` | 592–593 asercje, end-to-end trybu serwerowego, wszystkie trasy API | ~70 s |
 | `test-aktualizacji.sh` | pełny cykl samoaktualizacji na prawdziwym repo git | dłużej |
 
 Do iterowania nad jedną rzeczą: `test-offline.py --do NAZWA_SEKCJI` (≈6 s).

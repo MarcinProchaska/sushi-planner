@@ -4976,10 +4976,13 @@ async function grafZapis(ciało, lokalnie){
     tą samą wąską drogą co grafik i z tego samego powodu: klika to pracownik, a jego
     konto nie zapisuje bazy. */
 async function zapiszZdarzenie(iso, rodzaj, mid, on){
-  if(SRV.on && SRV.user){
-    const err = await SRV.rejestruj({rodzaj, date: iso, machine: mid || undefined, on: !!on});
-    if(err){ alert(err); return; }
-    render(); return;
+  const kto = ktoKlika();
+  if(kto){
+    // Najpierw do pamięci telefonu, potem w sieć: klik nie może zależeć od zasięgu.
+    zapiszKolejke(kolejka().concat({id: uid('klik'), kto, rodzaj, date: iso,
+      machine: mid || undefined, on: !!on, kiedy: Date.now(), proby: 0}));
+    render();
+    await wyslijKolejke(); return;
   }
   const k = kluczZdarzenia(iso, rodzaj, mid);
   DB.zdarzenia = DB.zdarzenia || {};
@@ -4991,6 +4994,32 @@ async function zapiszZdarzenie(iso, rodzaj, mid, on){
   }
   save(); render();
 }
+
+/** Wysyła kliknięcia z telefonu, po kolei. Brak sieci zostawia resztę na później,
+    odmowa serwera zdejmuje wpis i mówi dlaczego — ponawiana wracałaby bez końca. */
+let KOLEJKA_TRWA = false;
+async function wyslijKolejke(){
+  if(KOLEJKA_TRWA) return;
+  KOLEJKA_TRWA = true;
+  let zmiana = false;
+  try{
+    for(let q; (q = mojaKolejka()[0]); ){
+      const wynik = await SRV.rejestruj({rodzaj: q.rodzaj, date: q.date, machine: q.machine,
+        on: q.on, sekTemu: Math.max(0, Math.round((Date.now() - q.kiedy)/1000))});
+      if(wynik && wynik.ponow){
+        // Wszystkie czekające dostają ten sam znak: bez zasięgu nie pójdzie żaden.
+        zapiszKolejke(kolejka().map(x => x.kto === q.kto ? Object.assign(x, {proby: 1}) : x));
+        zmiana = true; break;
+      }
+      zapiszKolejke(kolejka().filter(x => x.id !== q.id));
+      zmiana = true;
+      if(wynik) alert(wynik);
+    }
+  }finally{ KOLEJKA_TRWA = false; }
+  if(zmiana) render();
+}
+/** Ponowienie w tle: po powrocie sieci, po wróceniu do aplikacji i co pół minuty. */
+function ponowKolejke(){ if(mojaKolejka().length) wyslijKolejke(); }
 
 /** Jedna linia rejestracji: co, a po prawej stan. Ten sam komponent dla wyjazdu
     i dla automatu — różni je wyłącznie etykieta. */
@@ -5011,7 +5040,8 @@ function paskZdarzenia(iso, rodzaj, mid, glowny){
   const o = osoba(w.osoba);
   return `<div class="rej"><span class="lab">${esc(ZDARZENIA_PL[rodzaj])}</span>
     <span class="stan"><span class="czas">${esc(czasZdarzenia(w, iso))}</span>
-      <span class="kto">${esc(o ? (o.name || o.email || '—') : '—')}</span>${
+      <span class="kto">${w.czeka === 'zasieg' ? 'czeka na zasięg' : w.czeka ? 'wysyłam…'
+        : esc(o ? (o.name || o.email || '—') : '—')}</span>${
       mogeCofnac(w) ? `<button class="btn xbtn" title="Cofnij rejestrację"
         data-rej-cofnij="${klucz}">✕</button>` : ''}</span></div>`;
 }
@@ -8124,7 +8154,10 @@ function vRejestr(){
     const w = zdarzenie(iso, rodzaj, mid);
     if(!w) return '<span class="mut">—</span>';
     const o = osoba(w.osoba);
-    return `<span class="czas" data-tip="${esc(o ? (o.name || o.email || '') : 'usunięta')}"
+    const kiedy = w.doslano ? ' · doszło ' + czasZdarzenia({czas: w.doslano}, iso)
+      : w.czeka ? ' · czeka na wysłanie' : '';
+    return `<span class="czas" data-tip="${
+      esc((o ? (o.name || o.email || '') : 'usunięta') + kiedy)}"
       >${esc(czasZdarzenia(w, iso))}</span>`;
   };
 
@@ -8184,8 +8217,9 @@ function vRejestr(){
   </div>
 
   <div class="card">
-    <div class="hint" style="margin-bottom:10px">Godzina to moment kliknięcia, wzięty z zegara
-      serwera. Najedź na nią, żeby zobaczyć, kto zarejestrował. „I zmiana" pokazuje, kto tego
+    <div class="hint" style="margin-bottom:10px">Godzina to moment kliknięcia, także
+      wtedy, gdy telefon nie miał zasięgu i wysłał je później. Najedź na nią, żeby zobaczyć,
+      kto zarejestrował i kiedy wpis doszedł, jeśli z opóźnieniem. „I zmiana" pokazuje, kto tego
       dnia był w kuchni. Ostatnia kolumna liczy automaty, których nikt nie odhaczył — dni,
       w których nic nie jechało, nie mają czego mieć.</div>
     <div class="tw przyklej"><table data-tbl="rejestr" data-no-sort-now><thead><tr>
@@ -9125,6 +9159,7 @@ const SRV = {
       const j = await r.json();
       if(j.mode!=='server') return false;
       this.on = true; this.user = j.user || null;
+      zapamietajKto(this.user && this.user.email);
       this.version = j.version || null; this.commit = j.commit || null;
       return true;
     }catch(e){ return false; }
@@ -9136,13 +9171,16 @@ const SRV = {
     const j = await r.json().catch(()=>({}));
     if(!r.ok) return j.error || 'Nie udało się zalogować.';
     this.user = j.user;
+    zapamietajKto(this.user.email);
     USERS = null;
     await this.pull(true);
+    ponowKolejke();
     return null;
   },
 
   async logout(){
     try{ await fetch('/api/logout',{method:'POST'}); }catch(e){}
+    zapamietajKto(null);
     this.user = null; location.reload();
   },
 
@@ -9186,10 +9224,15 @@ const SRV = {
   /** Rejestracja zdarzenia dnia. Odpowiedź przynosi świeży `rev`, więc otwarta od rana
       karta menedżera nie wita go potem okienkiem o konflikcie. */
   async rejestruj(ciało){
+    // Słaby zasięg potrafi trzymać żądanie minutami; po piętnastu sekundach odpuszczamy
+    // i ponawiamy. Powtórka jest bezpieczna: zarejestrowanego wpisu serwer nie rusza.
+    const stop = new AbortController(), limit = setTimeout(()=>stop.abort(), 15000);
     try{
       const r = await fetch('/api/zdarzenie',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify(ciało)});
-      const j = await r.json().catch(()=>({}));
+        body:JSON.stringify(ciało), signal: stop.signal});
+      if(r.status === 401){ this.user = null; if(this.on) showLogin(); return {ponow:true}; }
+      if(r.status >= 500 || r.status === 408 || r.status === 429) return {ponow:true};
+      const j = await r.json();
       if(!r.ok) return j.error || ('Błąd '+r.status);
       this.rev = j.rev;
       DB.zdarzenia = j.zdarzenia || {};
@@ -9197,7 +9240,8 @@ const SRV = {
       safeSet(JSON.stringify(DB));
       badge();
       return null;
-    }catch(e){ return 'Brak połączenia z serwerem.'; }
+    }catch(e){ return {ponow:true}; }
+    finally{ clearTimeout(limit); }
   },
 
   async zgloszenie(ciało){
@@ -9348,5 +9392,10 @@ document.addEventListener('click',e=>{
   if(SRV.on && !SRV.user) showLogin();
   // odświeżanie co minutę, gdy karta jest aktywna — żeby widzieć zmiany kucharzy
   setInterval(()=>SRV.odswiez(), 60000);
+  // Kliknięcia, które utknęły w telefonie bez zasięgu
+  ponowKolejke();
+  setInterval(ponowKolejke, 30000);
+  window.addEventListener('online', ponowKolejke);
+  document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) ponowKolejke(); });
 })();
 

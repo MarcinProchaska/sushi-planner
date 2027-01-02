@@ -3279,6 +3279,7 @@ def przyjmij_sprzedaz(data, pozycje):
 KANALY_SPRZEDAZY = ('tgg',)
 
 ZDARZENIA = ('wyjazd', 'automat')
+MAX_OPOZNIENIE = 7 * 86400   # tyle kliknięcie może czekać w telefonie na zasięg
 MAX_ZDARZEN = 20000          # ~7 wpisow dziennie przez osiem lat; hamulec na zapetlenie
 
 
@@ -3295,8 +3296,10 @@ def zmien_zdarzenie(data, u, b):
     Jedno zdarzenie na dzień: samochód wyjeżdża raz, każdy automat jest zatowarowany raz.
     Powtórzone kliknięcie nie jest błędem — po prostu nic nie zmienia.
 
-    Czas bierzemy z zegara serwera. To ma być zapis tego, o której naprawdę wyjechano,
-    a nie tego, co pokazywał telefon kierowcy.
+    Godzina to moment kliknięcia. Telefon podaje, ile sekund temu kliknięto (`sekTemu`),
+    a odejmujemy my, od zegara serwera: źle ustawiony telefon nie ma jak zepsuć zapisu,
+    a kliknięcie bez zasięgu nie dostaje godziny, o której zasięg wrócił. Wpis, który
+    szedł dłużej niż minutę, niesie też `doslano` — widać, że godzinę podał telefon.
 
     Zwraca komunikat błędu albo None."""
     rodzaj = str(b.get('rodzaj') or '')
@@ -3331,7 +3334,16 @@ def zmien_zdarzenie(data, u, b):
             return None                      # już zarejestrowane — powtórka to nie błąd
         if len(data['zdarzenia']) >= MAX_ZDARZEN:
             return 'Rejestr jest przepełniony.'
-        data['zdarzenia'][klucz] = {'osoba': osoba['id'], 'czas': int(time.time())}
+        teraz = int(time.time())
+        temu = b.get('sekTemu')
+        if isinstance(temu, bool) or not isinstance(temu, (int, float)) or not temu > 0:
+            temu = 0
+        if temu > MAX_OPOZNIENIE:
+            return 'Kliknięcie czekało w telefonie dłużej niż tydzień. Zarejestruj je jeszcze raz.'
+        wpis = {'osoba': osoba['id'], 'czas': teraz - int(temu)}
+        if temu >= 60:
+            wpis['doslano'] = teraz
+        data['zdarzenia'][klucz] = wpis
         return None
 
     wpis = data['zdarzenia'].get(klucz)

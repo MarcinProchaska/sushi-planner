@@ -2399,8 +2399,10 @@ function obsada(iso, z){
    samochód wyjeżdża raz, automat jest uzupełniany raz. Klucz płaski, jak w zapisach
    grafiku, żeby każda operacja ruszała dokładnie jeden wiersz.
 
-   Czas zawsze pochodzi z SERWERA. W trybie lokalnym (plik z dysku) bierzemy zegar
-   przeglądarki, bo innego nie ma — ale wtedy i tak nie ma kont, więc nie ma czego dowodzić.
+   Godzina to moment KLIKNIĘCIA. Telefon mówi serwerowi, ile sekund temu kliknięto, a nie
+   o której: odejmuje serwer, od własnego zegara. Zły zegar albo strefa w telefonie nie
+   psuje więc zapisu, a kliknięcie bez zasięgu nie dostaje godziny odzyskania zasięgu.
+   W trybie lokalnym (plik z dysku) bierzemy zegar przeglądarki, bo innego nie ma.
    ------------------------------------------------------------------------- */
 const ZDARZENIA_PL = {wyjazd: 'Wyjazd z kuchni', automat: 'Zatowarowano'};
 
@@ -2408,7 +2410,53 @@ function kluczZdarzenia(iso, rodzaj, mid){
   return iso + '|' + rodzaj + (rodzaj === 'automat' ? '|' + (mid||'') : '');
 }
 function zdarzenie(iso, rodzaj, mid){
-  return (DB.zdarzenia || {})[kluczZdarzenia(iso, rodzaj, mid)] || null;
+  const k = kluczZdarzenia(iso, rodzaj, mid);
+  // Kliknięcie, które jeszcze nie doszło do serwera, przykrywa to, co wiemy z bazy.
+  const q = mojaKolejka().filter(x => kluczZdarzenia(x.date, x.rodzaj, x.machine) === k).pop();
+  if(q){
+    const o = mojaOsoba();
+    return q.on ? {osoba: o ? o.id : null, czas: Math.floor(q.kiedy/1000),
+                   czeka: q.proby ? 'zasieg' : 'wysylka'} : null;
+  }
+  return (DB.zdarzenia || {})[k] || null;
+}
+
+/* Kolejka kliknięć w telefonie. Leży w localStorage, więc przeżywa zamknięcie aplikacji,
+   i niesie e-mail: po zmianie konta na tym samym telefonie cudzych kliknięć nie wysyłamy. */
+const KOLEJKA_KLUCZ = 'sushi-rejestr-kolejka', KTO_KLUCZ = 'sushi-serwer-kto';
+let KOLEJKA_PAM = [];              // zapas, gdy przeglądarka nie daje pamięci
+function kolejka(){
+  if(KOLEJKA_PAM.length) return KOLEJKA_PAM;
+  try{
+    const t = localStorage.getItem(KOLEJKA_KLUCZ);
+    const l = t ? JSON.parse(t) : [];
+    return Array.isArray(l) ? l : [];
+  }catch(e){ return []; }
+}
+function zapiszKolejke(l){
+  try{
+    if(l.length) localStorage.setItem(KOLEJKA_KLUCZ, JSON.stringify(l));
+    else localStorage.removeItem(KOLEJKA_KLUCZ);
+    KOLEJKA_PAM = [];
+  }catch(e){ KOLEJKA_PAM = l; }
+}
+/** Kto klika. Gdy strona wstała przy zrywającym się zasięgu, nie wie jeszcze, że ma
+    serwer — wtedy bierzemy konto z poprzedniego razu, zamiast zapisać klik donikąd. */
+function ktoKlika(){
+  if(SRV.on) return SRV.user ? SRV.user.email : null;
+  if(!/^https?:$/.test(location.protocol)) return null;
+  try{ return localStorage.getItem(KTO_KLUCZ); }catch(e){ return null; }
+}
+function zapamietajKto(email){
+  try{
+    if(email) localStorage.setItem(KTO_KLUCZ, email); else localStorage.removeItem(KTO_KLUCZ);
+  }catch(e){}
+}
+function mojaKolejka(){
+  const l = kolejka();
+  if(!l.length) return l;
+  const kto = ktoKlika();
+  return l.filter(x => x.kto === kto);
 }
 /** Godzina rejestracji. Gdy stempel padł innego dnia niż ten, którego dotyczy wpis
     (ktoś zapomniał kliknąć i nadrobił nazajutrz), pokazujemy też datę — inaczej zapis
@@ -2423,7 +2471,7 @@ function czasZdarzenia(w, iso){
 /** Czy wolno mi cofnąć ten wpis: swój cofa każdy, cudzy właściciel albo administrator. */
 function mogeCofnac(w){
   if(!w) return false;
-  if(mozeGrafik()) return true;
+  if(w.czeka || mozeGrafik()) return true;
   const o = mojaOsoba();
   return !!o && w.osoba === o.id;
 }
