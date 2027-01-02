@@ -99,7 +99,7 @@ OGL_F = lambda: os.path.join(DATA_DIR, 'ogloszenia.json')
 OGL_TIMEOUT = 20
 # Tyle czeka się między kliknięciem kierowcy a wysyłką. Pomyłka cofnięta w tym czasie
 # nie wychodzi na zewnątrz.
-OGL_ZWLOKA = float(os.environ.get('SUSHI_OGLOSZENIA_ZWLOKA', '120'))
+OGL_ZWLOKA = float(os.environ.get('SUSHI_OGLOSZENIA_ZWLOKA', '600'))
 OGL_PROBY = 3
 OGL_HISTORIA = 200                 # kilka automatów dziennie — ponad miesiąc wstecz
 _ogl_lock = threading.Lock()
@@ -788,10 +788,27 @@ def ogl_zglos(dzien, mid):
         ogl_zaplanuj(klucz, dzien, mid)
 
 
-def ogl_zaplanuj(klucz, dzien, mid):
-    t = threading.Timer(OGL_ZWLOKA, ogl_wykonaj, (klucz, dzien, mid))
+def ogl_zaplanuj(klucz, dzien, mid, zwloka=None):
+    t = threading.Timer(OGL_ZWLOKA if zwloka is None else zwloka, ogl_wykonaj, (klucz, dzien, mid))
     t.daemon = True
     t.start()
+
+
+def ogl_matsuri(data, dzien, mid):
+    """Czy w planie na ten dzień automat ma choć jedną szafkę z zestawem Matsuri.
+
+    To plan załadunku, nie spis z natury: aplikacja nie wie, co kierowca naprawdę włożył."""
+    k = ('pn', 'wt', 'sr', 'cz', 'pt', 'so', 'nd')[datetime.date.fromisoformat(dzien).weekday()]
+    lid = (data.get('week') or {}).get(k)
+    zal = next((z for z in (data.get('loads') or [])
+                if z.get('id') == lid and not z.get('archived')), None)
+    if not lid or not zal:
+        return False
+    uklad = (data.get('vending') or {}).get('layout') or {}
+    nazwy = {s.get('id'): str(s.get('name') or '') for s in (data.get('sets') or [])}
+    szafki = (zal.get('slots') or {}).get(mid) or {}
+    return any(wl and 'matsuri' in nazwy.get(uklad.get(n), '').lower()
+               for n, wl in szafki.items())
 
 
 def ogl_wykonaj(klucz, dzien, mid):
@@ -807,12 +824,18 @@ def ogl_wykonaj(klucz, dzien, mid):
             if not zdarzenie or not m or not ogl_config().get('wlaczone'):
                 ogl_zapisz(klucz, None)
                 return
+            # Cofnięte i kliknięte od nowa: zwłoka liczy się od ostatniego kliknięcia.
+            zostalo = (zdarzenie.get('czas') or 0) + OGL_ZWLOKA - time.time()
+            if zostalo > 1:
+                ogl_zaplanuj(klucz, dzien, mid, zostalo)
+                return
             # Kto załadował, nie jedzie: odbiorca publikuje to w internecie.
             blad = ogl_wyslij({
                 'zdarzenie': 'automat-zaladowany', 'proba': False, 'id': klucz,
                 'data': dzien, 'czas': zdarzenie.get('czas'),
-                'automat': {'id': mid, 'nazwa': m.get('name') or '',
-                            'adres': m.get('addr') or ''}})
+                'matsuri': ogl_matsuri(data, dzien, mid),
+                'automat': {'id': mid, 'kod': m.get('code') or '',
+                            'nazwa': m.get('name') or '', 'adres': m.get('addr') or ''}})
             if not blad:
                 break
         ogl_zapisz(klucz, {'stan': 'blad' if blad else 'wyslane',

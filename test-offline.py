@@ -5301,9 +5301,27 @@ with sync_playwright() as p:
           == '={{ $json.body.id }}')
     check('adres przyjmuje tylko podpisane zgłoszenia',
           wezlyO['Automat załadowany']['parameters']['authentication'] == 'headerAuth')
-    tekstO = wezlyO['Treść posta']['parameters']['assignments']['assignments'][0]['value']
-    check('post nazywa automat, a pusty adres nie zostawia przecinka',
-          wyrazenie(tekstO, zgl).endswith('Zabierzów, Biedronka'), wyrazenie(tekstO, zgl))
+    kodO = wezlyO['Treść posta']['parameters'].get('jsCode', 'return {json: {}}')
+    post = lambda adres, **wiecej: pg.evaluate(
+        "([k, body]) => new Function('$json', k)({body}).json",
+        [kodO, dict(zgl, data='2027-01-08', czas=1799417400,
+                    automat={'id': 'm', 'kod': 'ZAB', 'nazwa': 'Biedronka', 'adres': adres},
+                    **wiecej)])
+    p1 = post('ul. Krakowska 232, 32-080 Zabierzów', matsuri=True)
+    check('post nazywa miejsce tak, jak marka', p1.get('tekst')
+          == 'Dzisiejsze zestawy dojechały.\nZabierzów, Krakowska 232', p1)
+    check('i niesie kod miejsca, godzinę w Krakowie i Matsuri',
+          (p1.get('kod'), p1.get('godzina'), p1.get('matsuri')) == ('KRK01', '15:10', True), p1)
+    p2 = post('Norymberska 10')
+    check('inny numer na tej samej ulicy to inne miejsce',
+          (p2.get('kod'), p2.get('miejsce')) == ('ZAB', 'Norymberska 10'), p2)
+    check('automat bez adresu zostaje przy swojej nazwie',
+          post('').get('miejsce') == 'Biedronka', post(''))
+    # Marka: „sushimat", nigdy „automat", i żadnych emoji.
+    check('w treści nie ma „automatu" ani emoji', 'tekst' in p1 and 'automat' not in
+          p1['tekst'].lower() and all(ord(c) < 0x2100 for c in p1['tekst']), p1)
+    check('węzły publikujące są wyłączone', all(
+        w.get('disabled') is True for w in wfO['nodes'] if 'facebook' in w['type'].lower()))
     check('sita stoją przed każdym węzłem, który publikuje', all(
         [x['node'] for x in wfO['connections'][a]['main'][0]] == [b] for a, b in (
             ('Automat załadowany', 'Pomiń próby'),

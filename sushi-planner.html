@@ -15526,7 +15526,7 @@ function kartaOgl(){
   const o = OGL || {};
   return `<div class="card" id="kartaOgl"><h2>Ogłoszenie o załadowanym automacie</h2>
     <div class="hint">Gdy kierowca kliknie „Zatowarowano", aplikacja powiadamia
-      automatyzację, a ta publikuje post. Wysyłka rusza po dwóch minutach — wpis cofnięty
+      automatyzację, a ta publikuje post. Wysyłka rusza po dziesięciu minutach — wpis cofnięty
       w tym czasie nie wychodzi. Każdy automat raz dziennie.</div>
     ${o.dziala === false && o.blad
       ? `<div class="alert crit"><div class="ic">!</div><div class="txt">${esc(o.blad)}</div></div>`
@@ -16361,10 +16361,22 @@ const SRV = {
   },
 
   /** pobiera dane z serwera; first=true przy starcie (pusta baza → wysyłamy seed) */
-  async pull(first){
+  /** Odświeżenie w tle, co minutę. Zmiana, która czeka na zapis, ma pierwszeństwo:
+      pobranie bazy w tej chwili wyrzuciłoby ją bez śladu. Dlatego pytamy przed
+      pobraniem i jeszcze raz po nim — kliknięcie mogło wypaść w trakcie. */
+  async odswiez(){
+    if(!this.on || !this.user || this.saving || this.dirty || document.hidden) return;
+    const before = this.rev;
+    try{ await this.pull(false, () => this.saving || this.dirty || this.rev !== before); }
+    catch(e){ return; }
+    if(this.rev !== before) render();
+  },
+
+  async pull(first, porzuc){
     const r = await fetch('/api/data');
     if(r.status===401){ this.user=null; showLogin(); return; }
     const j = await r.json();
+    if(porzuc && porzuc()) return;
     this.rev = j.rev || 0;
     this.updatedAt = j.updatedAt; this.updatedBy = j.updatedBy;
     if(j.data && j.data.ingredients){
@@ -16549,12 +16561,7 @@ document.addEventListener('click',e=>{
   zapiszHistorie(false);
   if(SRV.on && !SRV.user) showLogin();
   // odświeżanie co minutę, gdy karta jest aktywna — żeby widzieć zmiany kucharzy
-  setInterval(async ()=>{
-    if(!SRV.on || !SRV.user || SRV.saving || document.hidden) return;
-    const before = SRV.rev;
-    try{ await SRV.pull(); }catch(e){ return; }
-    if(SRV.rev !== before) render();
-  }, 60000);
+  setInterval(()=>SRV.odswiez(), 60000);
 })();
 
 </script>

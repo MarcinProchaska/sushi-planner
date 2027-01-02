@@ -79,36 +79,16 @@
     {
       "id": "2c5f0ae3-1bd7-41ba-b681-ae07ca50105d",
       "name": "Treść posta",
-      "type": "n8n-nodes-base.set",
-      "typeVersion": 3.5,
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
       "position": [
         672,
         96
       ],
       "parameters": {
-        "mode": "manual",
-        "assignments": {
-          "assignments": [
-            {
-              "id": "tekst",
-              "name": "tekst",
-              "type": "string",
-              "value": "={{ \"🍣 Świeże sushi już czeka w automacie!\\n📍 \" + [$json.body.automat.nazwa, $json.body.automat.adres].filter(Boolean).join(\", \") }}"
-            },
-            {
-              "id": "zdjecie",
-              "name": "zdjecie",
-              "type": "string",
-              "value": ""
-            },
-            {
-              "id": "strona",
-              "name": "stronaFacebook",
-              "type": "string",
-              "value": "176443145556179"
-            }
-          ]
-        }
+        "mode": "runOnceForEachItem",
+        "language": "javaScript",
+        "jsCode": "// Nazwy miejsc z materiałów marki. Kod w Sushi Plannerze bywa inny (np. ZAB),\n// więc miejsce rozpoznajemy po ulicy z adresu albo nazwy automatu.\nconst MIEJSCA = [\n  ['Krakowska 232',   'KRK01', 'Zabierzów, Krakowska 232'],\n  ['Imbramowski 179', 'KRK02', 'pl. Imbramowski 179'],\n  ['Przewóz 34A',     'KRK03', 'Przewóz 34A'],\n  ['Galicyjska 8',    'KRK04', 'Galicyjska 8'],\n  ['Jasnogórska 62',  'KRK05', 'Jasnogórska 62'],\n  ['Norymberska 1',   'KRK06', 'Norymberska 1'],\n];\nconst z = $json.body;\nconst a = z.automat;\nconst gdzie = ((a.adres || '') + ' | ' + (a.nazwa || '')).toLowerCase();\n// Po ulicy nie może stać kolejna cyfra: „Norymberska 1\" to nie „Norymberska 10\".\nconst pasuje = ulica => {\n  const i = gdzie.indexOf(ulica.toLowerCase());\n  return i >= 0 && !/[0-9]/.test(gdzie[i + ulica.length] || '');\n};\nconst m = MIEJSCA.find(x => x[1] === a.kod) || MIEJSCA.find(x => pasuje(x[0]));\nconst miejsce = m ? m[2] : (a.adres || a.nazwa);\nreturn {json: {\n  id: z.id,\n  data: z.data,\n  godzina: new Date(z.czas * 1000).toLocaleTimeString('pl-PL',\n    {timeZone: 'Europe/Warsaw', hour: '2-digit', minute: '2-digit'}),\n  kod: m ? m[1] : (a.kod || ''),\n  miejsce,\n  matsuri: z.matsuri === true,\n  tekst: 'Dzisiejsze zestawy dojechały.\\n' + miejsce,\n  zdjecie: '',\n  stronaFacebook: '176443145556179',\n}};\n"
       }
     },
     {

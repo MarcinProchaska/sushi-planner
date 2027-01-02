@@ -1884,11 +1884,16 @@ adres można podać stronę, jeśli przyjmie taki sam JSON.
 
 Posta nie da się cofnąć, więc aplikacja wysyła ostrożnie:
 
-- **dwie minuty zwłoki** — wpis cofnięty w tym czasie nie wychodzi;
+- **dziesięć minut zwłoki** — wpis cofnięty w tym czasie nie wychodzi, a kliknięty od nowa
+  czeka od początku;
 - **każdy automat raz dziennie** — cofnięcie i ponowne kliknięcie nie daje drugiego posta,
   a n8n odsiewa powtórki jeszcze raz, po `id`;
 - **tylko dzień bieżący** — wpis uzupełniony wstecz nie jest wiadomością;
-- **bez nazwiska kierowcy** — w zgłoszeniu jest automat, adres, dzień i godzina.
+- **bez nazwiska kierowcy** — w zgłoszeniu jest automat (kod, nazwa, adres), dzień, godzina
+  kliknięcia i to, czy plan dnia ma w tym automacie Matsuri.
+
+Nazwę miejsca do posta (KRK01–KRK06) wybiera n8n po ulicy z adresu automatu. Automat, którego
+nie zna, podaje tak, jak jest wpisany w aplikacji.
 
 Kierowca nie czeka na wysyłkę i nie widzi jej błędów. Widzi je właściciel: karta pokazuje
 pięć ostatnich wysyłek, a nieudaną (po trzech próbach) ponawia cofnięcie i ponowne
@@ -3493,8 +3498,8 @@ w `rysuj()`. Test na to jest w sekcji **GRAFIK: PORZĄDKI I ODPORNOŚĆ**.
 
 ```bash
 pip install playwright && playwright install chromium
-python3 test-offline.py        # 1750 asercji — silnik, widoki, wydruki, grafik, język wizualny  (~80 s)
-python3 test-serwer.py         # 574 asercje — logowanie, poziomy uprawnień, konflikty, PDF, zapisy  (~70 s)
+python3 test-offline.py        # 1755 asercji — silnik, widoki, wydruki, grafik, język wizualny  (~80 s)
+python3 test-serwer.py         # 578 asercji — logowanie, poziomy uprawnień, konflikty, PDF, zapisy  (~70 s)
 bash    test-aktualizacji.sh   #  28 asercji — pełny cykl aktualizacji i wycofania
 ```
 

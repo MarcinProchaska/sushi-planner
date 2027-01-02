@@ -2559,6 +2559,16 @@ try:
             pg, {'rodzaj': 'automat', 'date': dzien or dzis, 'machine': m, 'on': on})
         stanO = lambda: {w['automat']: w['stan'] for w in ogl('ustawienia')['j']['ostatnie']}
         automat(m1, False); automat(m2, False)
+        # Dzisiejszy plan: Matsuri tylko w pierwszym automacie.
+        pg.evaluate("""async m1 => {
+          await SRV.pull();
+          const k = dzienKlucz(todayISO()), s = active(DB.sets)[0];
+          window.__zapasOgl = {k, id: (DB.week || {})[k], s, nazwa: s.name,
+                               szafka: DB.vending.layout['1']};
+          s.name = 'Weekendowe Matsuri'; DB.vending.layout['1'] = s.id;
+          DB.loads.push({id: 'zal-ogl', name: 'ogl', note: '', slots: {[m1]: {'1': true}}});
+          ustawDzien(k, 'zal-ogl'); clearTimeout(SRV.timer); await SRV.pushNow();
+        }""", m1)
 
         automat(m1, True); time.sleep(1)
         check('bez ustawionego adresu nic nie wychodzi', OGL['przyszlo'] == [], OGL)
@@ -2587,6 +2597,10 @@ try:
               tresc.get('proba') is False and tresc.get('data') == dzis
               and tresc.get('automat', {}).get('id') == m1
               and bool(tresc.get('automat', {}).get('nazwa')), tresc)
+        check('podaje kod automatu i godzinę kliknięcia',
+              bool(tresc.get('automat', {}).get('kod'))
+              and abs((tresc.get('czas') or 0) - time.time()) < 60, tresc)
+        check('i że w planie dnia jest Matsuri', tresc.get('matsuri') is True, tresc)
         # Odbiorca publikuje to w internecie, więc nazwisko kierowcy nie ma po co jechać.
         check('nie mówi, kto ładował',
               'osoba' not in json.dumps(tresc) and '@' not in json.dumps(tresc), tresc)
@@ -2611,6 +2625,33 @@ try:
         OGL['kod'] = 200; OGL['przyszlo'].clear()
         automat(m2, False); automat(m2, True)
         check('a ponowne kliknięcie ją ponawia', czekaj(lambda: len(OGL['przyszlo']) == 1), OGL)
+        check('automat bez Matsuri w planie go nie zgłasza',
+              [x[1].get('matsuri') for x in OGL['przyszlo']] == [False], OGL)
+        pg.evaluate("""async () => {
+          await SRV.pull();
+          const z = window.__zapasOgl, s = DB.sets.find(x => x.id === z.s.id);
+          s.name = z.nazwa; DB.loads = DB.loads.filter(x => x.id !== 'zal-ogl');
+          if(z.szafka) DB.vending.layout['1'] = z.szafka; else delete DB.vending.layout['1'];
+          ustawDzien(z.k, z.id); clearTimeout(SRV.timer); await SRV.pushNow(); }""")
+
+        # Odświeżanie co minutę trafiało czasem w pół sekundy między kliknięciem a zapisem
+        # i kliknięcie przepadało. Raz na kilkanaście przebiegów wywracało to Zakupy.
+        odsw = pg.evaluate("""async () => {
+          await SRV.pull(); clearTimeout(SRV.timer); SRV.dirty = false;
+          const proba = async (kiedy) => {
+            const s = active(DB.sets)[0].id, zestaw = () => DB.sets.find(x => x.id === s);
+            const bylo = zestaw().note;
+            const zmien = () => { zestaw().note = 'zmiana ' + kiedy; SRV.dirty = true; };
+            if(kiedy === 'przed') zmien();
+            const p = SRV.odswiez();
+            if(kiedy === 'w trakcie') zmien();
+            await p;
+            const jest = zestaw().note === 'zmiana ' + kiedy;
+            zestaw().note = bylo; SRV.dirty = false;
+            return jest; };
+          return {przed: await proba('przed'), wTrakcie: await proba('w trakcie')}; }""")
+        check('odświeżanie w tle nie gubi zmiany czekającej na zapis', odsw['przed'], odsw)
+        check('ani zmiany zrobionej w trakcie pobierania', odsw['wTrakcie'], odsw)
 
         pg.evaluate("async () => { await SRV.pull(); OGL_PYTANO = false; go('set'); }")
         pg.wait_for_timeout(800)
